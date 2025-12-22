@@ -440,6 +440,76 @@ Vulkan 的 `VK_SHARING_MODE_CONCURRENT` 会自动处理跨队列同步，驱动�
 
 ---
 
+## Q12: Surface Format 是什么？
+
+Surface Format 指图像的 **像素格式** 和 **色彩空间**。
+
+```cpp
+VkSurfaceFormatKHR {
+    VkFormat format;            // 像素格式
+    VkColorSpaceKHR colorSpace; // 色彩空间
+}
+```
+
+### 常见值
+
+| 组成部分 | 常见值 | 含义 |
+|----------|--------|------|
+| `format` | `VK_FORMAT_B8G8R8A8_SRGB` | 每像素 32 位，BGRA 顺序，sRGB 编码 |
+| `format` | `VK_FORMAT_B8G8R8A8_UNORM` | 每像素 32 位，BGRA 顺序，线性 |
+| `colorSpace` | `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR` | 标准 sRGB 色彩空间 |
+
+### 我们的选择
+
+```cpp
+// 优先选 SRGB + 32位色（最常见，色彩准确）
+VK_FORMAT_B8G8R8A8_SRGB + VK_COLOR_SPACE_SRGB_NONLINEAR_KHR
+```
+
+**简单理解：决定每个像素用多少位、怎么存储颜色。**
+
+---
+
+## Q13: Present Mode 是什么？
+
+Present Mode 指图像 **何时显示到屏幕**，影响帧率和撕裂。
+
+### 模式对比
+
+| 模式 | 含义 | 特点 |
+|------|------|------|
+| `IMMEDIATE` | 立即显示 | 最低延迟，可能撕裂 |
+| `FIFO` | 垂直同步（VSync） | 无撕裂，等待刷新 |
+| `FIFO_RELAXED` | 宽松 VSync | 来不及就直接显示 |
+| `MAILBOX` | 三缓冲 | 低延迟 + 无撕裂 |
+
+### 图示
+
+```
+IMMEDIATE（立即）：
+帧1 ──┬── 帧2 ──┬── 帧3    可能撕裂（上半旧帧，下半新帧）
+      │        │
+    显示器刷新点
+
+FIFO（VSync）：
+帧1 ────────── 帧2 ────────── 帧3    等待刷新点，无撕裂
+           │              │
+         显示器刷新点
+
+MAILBOX（三缓冲）：
+持续渲染，但只显示最新帧，丢弃中间帧    低延迟 + 无撕裂
+```
+
+### 我们的选择
+
+```cpp
+// 优先选 MAILBOX（如果不支持就用 FIFO）
+VK_PRESENT_MODE_MAILBOX_KHR  // 三缓冲，最佳体验
+VK_PRESENT_MODE_FIFO_KHR     // 保底，所有设备都支持
+```
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
