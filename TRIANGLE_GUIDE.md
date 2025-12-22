@@ -118,11 +118,38 @@ glfwCreateWindowSurface(instance, window, nullptr, &surface);
 ```
 
 ### 步骤 5：创建逻辑设备 + 队列
-⏳ 下一步实现
+逻辑设备是我们与 GPU 交互的接口。同时获取队列句柄用于提交命令。
+
+关键点：
+- 需要指定要创建的队列（图形队列、呈现队列）
+- 需要启用设备扩展（`VK_KHR_swapchain`，macOS 还需要 `VK_KHR_portability_subset`）
+
+```cpp
+// 配置队列创建信息
+VkDeviceQueueCreateInfo queueCreateInfo{};
+queueCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+queueCreateInfo.queueFamilyIndex = graphicsFamily;
+queueCreateInfo.queueCount = 1;
+float priority = 1.0f;
+queueCreateInfo.pQueuePriorities = &priority;
+
+// 创建逻辑设备
+VkDeviceCreateInfo createInfo{};
+createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+createInfo.pQueueCreateInfos = &queueCreateInfo;
+createInfo.queueCreateInfoCount = 1;
+createInfo.ppEnabledExtensionNames = deviceExtensions.data();
+createInfo.enabledExtensionCount = deviceExtensions.size();
+
+vkCreateDevice(physicalDevice, &createInfo, nullptr, &device);
+
+// 获取队列句柄
+vkGetDeviceQueue(device, graphicsFamily, 0, &graphicsQueue);
+```
 
 ---
 
-## 第二阶段：交换链
+## 第二阶段：交换链 ⏳ (下一步)
 
 ### 步骤 6：创建 Swapchain
 ⏳ 待实现
@@ -180,7 +207,7 @@ glfwCreateWindowSurface(instance, window, nullptr, &surface);
 - [x] 步骤 2：创建 VkInstance
 - [x] 步骤 3：创建 VkSurfaceKHR
 - [x] 步骤 4：选择物理设备
-- [ ] 步骤 5：创建逻辑设备 + 队列
+- [x] 步骤 5：创建逻辑设备 + 队列
 - [ ] 步骤 6-8：交换链
 - [ ] 步骤 9-13：渲染管线
 - [ ] 步骤 14-16：命令与同步

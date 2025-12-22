@@ -1,10 +1,11 @@
 /**
- * Vulkan 三角形渲染 - 第一阶段：基础设施 (步骤 1-4)
+ * Vulkan 三角形渲染 - 第一阶段：基础设施 (步骤 1-5)
  *
  * 步骤 1: 创建 GLFW 窗口
  * 步骤 2: 创建 VkInstance
  * 步骤 3: 创建 VkSurfaceKHR
  * 步骤 4: 选择物理设备
+ * 步骤 5: 创建逻辑设备 + 队列
  */
 
 #define GLFW_INCLUDE_VULKAN
@@ -300,6 +301,89 @@ VkPhysicalDevice pickPhysicalDevice(VkInstance instance, VkSurfaceKHR surface) {
 }
 
 // ============================================================================
+// 步骤 5: 创建逻辑设备 + 队列
+// ============================================================================
+
+// 需要启用的设备扩展
+const std::vector<const char*> deviceExtensions = {
+    VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+#ifdef __APPLE__
+    "VK_KHR_portability_subset",  // macOS MoltenVK 需要
+#endif
+};
+
+struct DeviceQueues {
+    VkDevice device;
+    VkQueue graphicsQueue;
+    VkQueue presentQueue;
+};
+
+DeviceQueues createLogicalDevice(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface) {
+    QueueFamilyIndices indices = findQueueFamilies(physicalDevice, surface);
+
+    // 创建队列的配置
+    // 如果 graphicsFamily == presentFamily，只需要创建一个队列
+    // 否则需要创建两个
+    std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
+    float queuePriority = 1.0f;  // 队列优先级 (0.0 ~ 1.0)
+
+    // 图形队列
+    VkDeviceQueueCreateInfo graphicsQueueInfo{};
+    graphicsQueueInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    graphicsQueueInfo.queueFamilyIndex = static_cast<uint32_t>(indices.graphicsFamily);
+    graphicsQueueInfo.queueCount = 1;
+    graphicsQueueInfo.pQueuePriorities = &queuePriority;
+    queueCreateInfos.push_back(graphicsQueueInfo);
+
+    // 如果呈现队列族不同，额外创建一个
+    if (indices.presentFamily != indices.graphicsFamily) {
+        VkDeviceQueueCreateInfo presentQueueInfo{};
+        presentQueueInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+        presentQueueInfo.queueFamilyIndex = static_cast<uint32_t>(indices.presentFamily);
+        presentQueueInfo.queueCount = 1;
+        presentQueueInfo.pQueuePriorities = &queuePriority;
+        queueCreateInfos.push_back(presentQueueInfo);
+    }
+
+    // 设备特性（暂时不需要任何特殊特性）
+    VkPhysicalDeviceFeatures deviceFeatures{};
+
+    // 创建逻辑设备
+    VkDeviceCreateInfo createInfo{};
+    createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    createInfo.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size());
+    createInfo.pQueueCreateInfos = queueCreateInfos.data();
+    createInfo.pEnabledFeatures = &deviceFeatures;
+    createInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
+    createInfo.ppEnabledExtensionNames = deviceExtensions.data();
+    createInfo.enabledLayerCount = 0;  // 设备级别的 layer 已废弃
+
+    VkDevice device;
+    VkResult result = vkCreateDevice(physicalDevice, &createInfo, nullptr, &device);
+    if (result != VK_SUCCESS) {
+        fail("Failed to create logical device", result);
+    }
+
+    // 获取队列句柄
+    VkQueue graphicsQueue;
+    VkQueue presentQueue;
+    vkGetDeviceQueue(device, static_cast<uint32_t>(indices.graphicsFamily), 0, &graphicsQueue);
+    vkGetDeviceQueue(device, static_cast<uint32_t>(indices.presentFamily), 0, &presentQueue);
+
+    std::printf("[步骤5] ✓ 逻辑设备创建成功\n");
+    std::printf("        启用的设备扩展:\n");
+    for (const char* ext : deviceExtensions) {
+        std::printf("        - %s\n", ext);
+    }
+    std::printf("        图形队列: %p\n", (void*)graphicsQueue);
+    std::printf("        呈现队列: %p (与图形队列%s)\n",
+        (void*)presentQueue,
+        (graphicsQueue == presentQueue) ? "相同" : "不同");
+
+    return {device, graphicsQueue, presentQueue};
+}
+
+// ============================================================================
 // 主函数
 // ============================================================================
 
@@ -318,6 +402,9 @@ int main() {
     // 步骤 4: 选择物理设备
     VkPhysicalDevice physicalDevice = pickPhysicalDevice(instance, surface);
 
+    // 步骤 5: 创建逻辑设备 + 队列
+    DeviceQueues dq = createLogicalDevice(physicalDevice, surface);
+
     std::printf("\n=== 第一阶段完成！按任意键或关闭窗口退出 ===\n");
 
     // 显示窗口，等待关闭
@@ -326,6 +413,7 @@ int main() {
     }
 
     // 清理资源（逆序销毁）
+    vkDestroyDevice(dq.device, nullptr);  // 销毁逻辑设备（队列随之销毁）
     vkDestroySurfaceKHR(instance, surface, nullptr);
     vkDestroyInstance(instance, nullptr);
     glfwDestroyWindow(window);

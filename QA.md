@@ -182,6 +182,59 @@ Apple M1 队列族布局：
 
 ---
 
+## Q6: Swapchain 的图像数量选几个？有什么区别？
+
+Swapchain 的"数量"指的是 **交换链中图像的数量**（image count）。
+
+### 常见选项
+
+| 数量 | 名称 | 工作方式 |
+|------|------|----------|
+| **2** | 双缓冲 | 前缓冲显示，后缓冲渲染，交替 |
+| **3** | 三缓冲 | 一个显示，一个等待，一个渲染 |
+
+### 图示
+
+```
+双缓冲 (2 images):
+┌─────────┐     ┌─────────┐
+│ 显示中   │ ←→ │ 渲染中   │
+└─────────┘     └─────────┘
+GPU 渲染完必须等 VSync，可能导致 GPU 空闲
+
+三缓冲 (3 images):
+┌─────────┐     ┌─────────┐     ┌─────────┐
+│ 显示中   │     │ 等待中   │     │ 渲染中   │
+└─────────┘     └─────────┘     └─────────┘
+GPU 总有活干，延迟略高但帧率更稳定
+```
+
+### 对比
+
+| 方面 | 双缓冲 | 三缓冲 |
+|------|--------|--------|
+| 内存占用 | 较少 | 较多 |
+| 输入延迟 | 较低 | 略高 |
+| 帧率稳定性 | 可能掉帧 | 更平滑 |
+| GPU 利用率 | 可能空闲 | 更充分 |
+
+### 推荐做法
+
+使用 `minImageCount + 1`（通常是 3）：
+- 不低于驱动要求的最小值
+- 多一个缓冲提高流畅度
+
+```cpp
+uint32_t imageCount = surfaceCapabilities.minImageCount + 1;
+// 确保不超过最大值
+if (surfaceCapabilities.maxImageCount > 0 && 
+    imageCount > surfaceCapabilities.maxImageCount) {
+    imageCount = surfaceCapabilities.maxImageCount;
+}
+```
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
