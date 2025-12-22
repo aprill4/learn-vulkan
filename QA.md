@@ -109,6 +109,79 @@ deviceInfo.pNext = &extFeatures;  // 链接扩展结构
 
 ---
 
+## Q4: 为什么 Vulkan 的枚举函数要调用两次？
+
+例如 `vkGetPhysicalDeviceQueueFamilyProperties` 被调用了两次。
+
+### 答案：两次调用模式（Two-Call Idiom）
+
+```cpp
+// 第一次调用：获取数量（传 nullptr）
+uint32_t count = 0;
+vkGetPhysicalDeviceQueueFamilyProperties(device, &count, nullptr);
+
+// 根据数量分配内存
+std::vector<VkQueueFamilyProperties> items(count);
+
+// 第二次调用：获取实际数据
+vkGetPhysicalDeviceQueueFamilyProperties(device, &count, items.data());
+```
+
+### 为什么这样设计？
+
+- Vulkan 是 C API，不能返回动态数组
+- 调用者需要自己分配内存，但事先不知道要分配多少
+- 所以先问"有多少个？"，再说"给我数据"
+
+### 这个模式在 Vulkan 中到处都是
+
+- `vkEnumeratePhysicalDevices` — 枚举 GPU
+- `vkEnumerateInstanceExtensionProperties` — 枚举扩展
+- `vkGetSwapchainImagesKHR` — 获取交换链图像
+- `vkGetPhysicalDeviceSurfaceFormatsKHR` — 获取表面格式
+- 等等...
+
+---
+
+## Q5: `graphicsFamily` 和 `presentFamily` 是什么？为什么都是 0？
+
+### 队列族（Queue Family）是什么？
+
+GPU 有多个"队列"可以并行执行任务，这些队列按功能分组成"队列族"：
+
+| 队列族类型 | 功能 |
+|-----------|------|
+| Graphics | 图形渲染（画三角形、着色器等） |
+| Compute | 通用计算（GPGPU） |
+| Transfer | 数据传输（复制纹理、缓冲区） |
+| Present | 把图像显示到屏幕 |
+
+### 我们需要找到
+
+- `graphicsFamily` — 支持图形操作的队列族索引
+- `presentFamily` — 支持呈现到我们窗口的队列族索引
+
+### 为什么都是 0？
+
+在 Apple M1 上，队列族 0 **同时支持**图形和呈现功能，所以两者都是 0。
+
+这是很常见的情况——大多数 GPU 的主队列族都同时支持这两种操作。
+
+```
+Apple M1 队列族布局：
+┌─────────────────────────────────┐
+│ 队列族 0                         │
+│ ✓ Graphics                      │
+│ ✓ Compute                       │
+│ ✓ Transfer                      │
+│ ✓ Present (到我们的 surface)     │
+└─────────────────────────────────┘
+```
+
+在某些 GPU 上（比如有专用传输队列的），这两个值可能不同，那时需要处理跨队列族同步。
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
