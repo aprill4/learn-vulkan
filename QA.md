@@ -873,6 +873,39 @@ vkCmdBeginRenderPass(cmd, &beginInfo, ...);
 
 ---
 
+## Q23: 一个 Image 有多个 ImageView 时，Framebuffer 怎么写？
+
+### 答案：Framebuffer 绑定的是 ImageView，不是 Image
+
+```
+Image 2
+├── ImageView 2A (渲染目标)  ──▶ Framebuffer 2A
+└── ImageView 2B (采样读取)  ──▶ 不需要 Framebuffer，放 Descriptor Set
+```
+
+### 只有渲染目标需要 Framebuffer
+
+```cpp
+// ImageView A: 渲染目标 → 需要 Framebuffer
+framebufferInfo.pAttachments = &imageViewA;
+vkCreateFramebuffer(..., &framebufferA);
+
+// ImageView B: 采样读取 → 放 Descriptor Set，不用 Framebuffer
+descriptorInfo.imageView = imageViewB;
+```
+
+### 总结
+
+| ImageView 用途 | 放在哪里 |
+|----------------|----------|
+| 渲染目标（写入） | Framebuffer |
+| 采样读取（着色器输入） | Descriptor Set |
+
+**Framebuffer = 渲染目标的 ImageView 集合**
+**Descriptor Set = 着色器读取的资源集合**
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
