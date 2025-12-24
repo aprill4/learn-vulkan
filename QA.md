@@ -750,6 +750,44 @@ Image ≈ 房间本身（真正的内存）
 
 ---
 
+## Q20: 怎么表明一个附件是"颜色附件"？
+
+### 答案：在 Subpass 引用时指定，不是在 Attachment Description 里
+
+```cpp
+// 附件描述：只说格式，不说用途
+VkAttachmentDescription attachment{};
+attachment.format = VK_FORMAT_B8G8R8A8_SRGB;
+// 没有 "type = COLOR" 字段！
+
+// Subpass 引用：放在哪个数组就是什么用途
+VkSubpassDescription subpass{};
+subpass.pColorAttachments = &colorRef;        // 颜色附件
+subpass.pDepthStencilAttachment = &depthRef;  // 深度附件
+```
+
+### 附件用途由"放在哪个字段"决定
+
+| Subpass 字段 | 附件用途 |
+|--------------|----------|
+| `pColorAttachments` | 颜色附件（渲染输出） |
+| `pDepthStencilAttachment` | 深度/模板附件 |
+| `pInputAttachments` | 输入附件（读取上一个 subpass） |
+| `pResolveAttachments` | MSAA 解析附件 |
+
+### 为什么这样设计？
+
+同一个附件可以在不同 subpass 中有不同用途：
+```cpp
+// Subpass 0: 作为颜色附件写入
+subpass0.pColorAttachments = { attachment = 0 };
+
+// Subpass 1: 作为输入附件读取
+subpass1.pInputAttachments = { attachment = 0 };
+```
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
