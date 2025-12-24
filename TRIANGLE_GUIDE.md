@@ -67,7 +67,7 @@
 
 ---
 
-## 第一阶段：基础设施 ✅ (当前进度)
+## 第一阶段：基础设施 ✅
 
 ### 步骤 1：创建窗口
 使用 GLFW 创建一个窗口。注意要告诉 GLFW 不要创建 OpenGL 上下文。
@@ -149,20 +149,59 @@ vkGetDeviceQueue(device, graphicsFamily, 0, &graphicsQueue);
 
 ---
 
-## 第二阶段：交换链 ⏳ (下一步)
+## 第二阶段：交换链 ✅
 
 ### 步骤 6：创建 Swapchain
-⏳ 待实现
+交换链管理用于显示的图像缓冲区。需要选择：
+- 表面格式（像素格式 + 色彩空间）
+- 呈现模式（VSync / 三缓冲等）
+- 分辨率
+- 图像数量（推荐 minImageCount + 1）
+
+```cpp
+// 选择最佳格式
+VkSurfaceFormatKHR format = chooseSwapSurfaceFormat(formats);  // B8G8R8A8_SRGB
+VkPresentModeKHR mode = chooseSwapPresentMode(modes);          // MAILBOX 或 FIFO
+VkExtent2D extent = chooseSwapExtent(capabilities, window);    // 窗口分辨率
+
+// 创建交换链
+VkSwapchainCreateInfoKHR createInfo{};
+createInfo.surface = surface;
+createInfo.minImageCount = imageCount;
+createInfo.imageFormat = format.format;
+createInfo.imageExtent = extent;
+createInfo.presentMode = mode;
+// ...
+vkCreateSwapchainKHR(device, &createInfo, nullptr, &swapchain);
+```
 
 ### 步骤 7：获取 Swapchain Images
-⏳ 待实现
+从交换链获取图像句柄（由驱动管理，不需要我们创建/销毁）。
+
+```cpp
+uint32_t imageCount;
+vkGetSwapchainImagesKHR(device, swapchain, &imageCount, nullptr);
+std::vector<VkImage> images(imageCount);
+vkGetSwapchainImagesKHR(device, swapchain, &imageCount, images.data());
+```
 
 ### 步骤 8：创建 ImageViews
-⏳ 待实现
+为每个 swapchain image 创建 ImageView，让着色器可以访问它们。
+
+```cpp
+VkImageViewCreateInfo createInfo{};
+createInfo.image = swapchainImage;
+createInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+createInfo.format = swapchainImageFormat;
+createInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+createInfo.subresourceRange.levelCount = 1;
+createInfo.subresourceRange.layerCount = 1;
+vkCreateImageView(device, &createInfo, nullptr, &imageView);
+```
 
 ---
 
-## 第三阶段：渲染管线
+## 第三阶段：渲染管线 ⏳ (下一步)
 
 ### 步骤 9：创建 Render Pass
 ⏳ 待实现
@@ -208,7 +247,9 @@ vkGetDeviceQueue(device, graphicsFamily, 0, &graphicsQueue);
 - [x] 步骤 3：创建 VkSurfaceKHR
 - [x] 步骤 4：选择物理设备
 - [x] 步骤 5：创建逻辑设备 + 队列
-- [ ] 步骤 6-8：交换链
+- [x] 步骤 6：创建 Swapchain
+- [x] 步骤 7：获取 Swapchain Images
+- [x] 步骤 8：创建 ImageViews
 - [ ] 步骤 9-13：渲染管线
 - [ ] 步骤 14-16：命令与同步
 - [ ] 步骤 17：渲染循环

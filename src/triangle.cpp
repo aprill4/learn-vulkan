@@ -1,16 +1,24 @@
 /**
- * Vulkan 三角形渲染 - 第一阶段：基础设施 (步骤 1-5)
+ * Vulkan 三角形渲染
  *
- * 步骤 1: 创建 GLFW 窗口
- * 步骤 2: 创建 VkInstance
- * 步骤 3: 创建 VkSurfaceKHR
- * 步骤 4: 选择物理设备
- * 步骤 5: 创建逻辑设备 + 队列
+ * 第一阶段：基础设施 (步骤 1-5)
+ *   步骤 1: 创建 GLFW 窗口
+ *   步骤 2: 创建 VkInstance
+ *   步骤 3: 创建 VkSurfaceKHR
+ *   步骤 4: 选择物理设备
+ *   步骤 5: 创建逻辑设备 + 队列
+ *
+ * 第二阶段：交换链 (步骤 6-8)
+ *   步骤 6: 创建 Swapchain
+ *   步骤 7: 获取 Swapchain Images
+ *   步骤 8: 创建 ImageViews
  */
 
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -384,11 +392,223 @@ DeviceQueues createLogicalDevice(VkPhysicalDevice physicalDevice, VkSurfaceKHR s
 }
 
 // ============================================================================
+// 步骤 6: 创建 Swapchain
+// ============================================================================
+
+// 选择表面格式（像素格式 + 色彩空间）
+VkSurfaceFormatKHR chooseSwapSurfaceFormat(
+    const std::vector<VkSurfaceFormatKHR>& availableFormats
+) {
+    // 优先选择 SRGB + 32位色
+    for (const auto& format : availableFormats) {
+        if (format.format == VK_FORMAT_B8G8R8A8_SRGB &&
+            format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+            return format;
+        }
+    }
+    // 没有就用第一个
+    return availableFormats[0];
+}
+
+// 选择呈现模式
+VkPresentModeKHR chooseSwapPresentMode(
+    const std::vector<VkPresentModeKHR>& availableModes
+) {
+    // 优先选择 MAILBOX（三缓冲，低延迟无撕裂）
+    for (const auto& mode : availableModes) {
+        if (mode == VK_PRESENT_MODE_MAILBOX_KHR) {
+            return mode;
+        }
+    }
+    // FIFO 是保底选项，所有设备都支持
+    return VK_PRESENT_MODE_FIFO_KHR;
+}
+
+// 选择交换范围（分辨率）
+VkExtent2D chooseSwapExtent(
+    const VkSurfaceCapabilitiesKHR& capabilities,
+    GLFWwindow* window
+) {
+    // 如果 currentExtent 不是特殊值，直接用它
+    if (capabilities.currentExtent.width != UINT32_MAX) {
+        return capabilities.currentExtent;
+    }
+
+    // 否则根据窗口大小计算
+    int width, height;
+    glfwGetFramebufferSize(window, &width, &height);
+
+    VkExtent2D extent = {
+        static_cast<uint32_t>(width),
+        static_cast<uint32_t>(height)
+    };
+
+    // 限制在支持的范围内
+    extent.width = std::max(capabilities.minImageExtent.width,
+                   std::min(capabilities.maxImageExtent.width, extent.width));
+    extent.height = std::max(capabilities.minImageExtent.height,
+                    std::min(capabilities.maxImageExtent.height, extent.height));
+
+    return extent;
+}
+
+struct SwapchainInfo {
+    VkSwapchainKHR swapchain;
+    VkFormat imageFormat;
+    VkExtent2D extent;
+};
+
+SwapchainInfo createSwapchain(
+    VkDevice device,
+    VkPhysicalDevice physicalDevice,
+    VkSurfaceKHR surface,
+    GLFWwindow* window
+) {
+    // 查询 surface 能力
+    VkSurfaceCapabilitiesKHR capabilities;
+    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &capabilities);
+
+    // 查询支持的格式
+    uint32_t formatCount;
+    vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &formatCount, nullptr);
+    std::vector<VkSurfaceFormatKHR> formats(formatCount);
+    vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &formatCount, formats.data());
+
+    // 查询支持的呈现模式
+    uint32_t modeCount;
+    vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &modeCount, nullptr);
+    std::vector<VkPresentModeKHR> presentModes(modeCount);
+    vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &modeCount, presentModes.data());
+
+    // 选择最佳配置
+    VkSurfaceFormatKHR surfaceFormat = chooseSwapSurfaceFormat(formats);
+    VkPresentModeKHR presentMode = chooseSwapPresentMode(presentModes);
+    VkExtent2D extent = chooseSwapExtent(capabilities, window);
+
+    // 选择图像数量（推荐 minImageCount + 1，即三缓冲）
+    uint32_t imageCount = capabilities.minImageCount + 1;
+    if (capabilities.maxImageCount > 0 && imageCount > capabilities.maxImageCount) {
+        imageCount = capabilities.maxImageCount;
+    }
+
+    // 创建交换链
+    VkSwapchainCreateInfoKHR createInfo{};
+    createInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+    createInfo.surface = surface;
+    createInfo.minImageCount = imageCount;
+    createInfo.imageFormat = surfaceFormat.format;
+    createInfo.imageColorSpace = surfaceFormat.colorSpace;
+    createInfo.imageExtent = extent;
+    createInfo.imageArrayLayers = 1;  // 非立体显示
+    createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+
+    // 处理队列族共享
+    QueueFamilyIndices indices = findQueueFamilies(physicalDevice, surface);
+    uint32_t queueFamilyIndices[] = {
+        static_cast<uint32_t>(indices.graphicsFamily),
+        static_cast<uint32_t>(indices.presentFamily)
+    };
+
+    if (indices.graphicsFamily != indices.presentFamily) {
+        // 不同队列族：使用并发模式
+        createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
+        createInfo.queueFamilyIndexCount = 2;
+        createInfo.pQueueFamilyIndices = queueFamilyIndices;
+    } else {
+        // 相同队列族：使用独占模式（性能更好）
+        createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    }
+
+    createInfo.preTransform = capabilities.currentTransform;  // 不旋转
+    createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;  // 不透明
+    createInfo.presentMode = presentMode;
+    createInfo.clipped = VK_TRUE;  // 允许裁剪被遮挡的像素
+    createInfo.oldSwapchain = VK_NULL_HANDLE;  // 首次创建
+
+    VkSwapchainKHR swapchain;
+    VkResult result = vkCreateSwapchainKHR(device, &createInfo, nullptr, &swapchain);
+    if (result != VK_SUCCESS) {
+        fail("Failed to create swapchain", result);
+    }
+
+    std::printf("[步骤6] ✓ Swapchain 创建成功\n");
+    std::printf("        图像数量: %u\n", imageCount);
+    std::printf("        格式: %d\n", surfaceFormat.format);
+    std::printf("        呈现模式: %d (%s)\n", presentMode,
+        presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" :
+        presentMode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO" : "其他");
+    std::printf("        分辨率: %ux%u\n", extent.width, extent.height);
+
+    return {swapchain, surfaceFormat.format, extent};
+}
+
+// ============================================================================
+// 步骤 7: 获取 Swapchain Images
+// ============================================================================
+
+std::vector<VkImage> getSwapchainImages(VkDevice device, VkSwapchainKHR swapchain) {
+    uint32_t imageCount;
+    vkGetSwapchainImagesKHR(device, swapchain, &imageCount, nullptr);
+
+    std::vector<VkImage> images(imageCount);
+    vkGetSwapchainImagesKHR(device, swapchain, &imageCount, images.data());
+
+    std::printf("[步骤7] ✓ 获取 %u 个 Swapchain Images\n", imageCount);
+
+    return images;
+}
+
+// ============================================================================
+// 步骤 8: 创建 ImageViews
+// ============================================================================
+
+std::vector<VkImageView> createImageViews(
+    VkDevice device,
+    const std::vector<VkImage>& images,
+    VkFormat format
+) {
+    std::vector<VkImageView> imageViews(images.size());
+
+    for (size_t i = 0; i < images.size(); i++) {
+        VkImageViewCreateInfo createInfo{};
+        createInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        createInfo.image = images[i];
+        createInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        createInfo.format = format;
+
+        // 颜色通道映射（保持默认）
+        createInfo.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+        createInfo.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+        createInfo.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+        createInfo.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
+
+        // 图像用途：颜色附件，无 mipmap，单层
+        createInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        createInfo.subresourceRange.baseMipLevel = 0;
+        createInfo.subresourceRange.levelCount = 1;
+        createInfo.subresourceRange.baseArrayLayer = 0;
+        createInfo.subresourceRange.layerCount = 1;
+
+        VkResult result = vkCreateImageView(device, &createInfo, nullptr, &imageViews[i]);
+        if (result != VK_SUCCESS) {
+            fail("Failed to create image view", result);
+        }
+    }
+
+    std::printf("[步骤8] ✓ 创建 %zu 个 ImageViews\n", imageViews.size());
+
+    return imageViews;
+}
+
+// ============================================================================
 // 主函数
 // ============================================================================
 
 int main() {
-    std::printf("=== Vulkan 三角形 - 第一阶段：基础设施 ===\n\n");
+    std::printf("=== Vulkan 三角形 ===\n\n");
+
+    // ===== 第一阶段：基础设施 =====
+    std::printf("--- 第一阶段：基础设施 ---\n");
 
     // 步骤 1: 创建窗口
     GLFWwindow* window = createWindow();
@@ -405,7 +625,20 @@ int main() {
     // 步骤 5: 创建逻辑设备 + 队列
     DeviceQueues dq = createLogicalDevice(physicalDevice, surface);
 
-    std::printf("\n=== 第一阶段完成！按任意键或关闭窗口退出 ===\n");
+    // ===== 第二阶段：交换链 =====
+    std::printf("\n--- 第二阶段：交换链 ---\n");
+
+    // 步骤 6: 创建 Swapchain
+    SwapchainInfo swapchainInfo = createSwapchain(dq.device, physicalDevice, surface, window);
+
+    // 步骤 7: 获取 Swapchain Images
+    std::vector<VkImage> swapchainImages = getSwapchainImages(dq.device, swapchainInfo.swapchain);
+
+    // 步骤 8: 创建 ImageViews
+    std::vector<VkImageView> imageViews = createImageViews(
+        dq.device, swapchainImages, swapchainInfo.imageFormat);
+
+    std::printf("\n=== 第二阶段完成！关闭窗口退出 ===\n");
 
     // 显示窗口，等待关闭
     while (!glfwWindowShouldClose(window)) {
@@ -413,7 +646,11 @@ int main() {
     }
 
     // 清理资源（逆序销毁）
-    vkDestroyDevice(dq.device, nullptr);  // 销毁逻辑设备（队列随之销毁）
+    for (auto imageView : imageViews) {
+        vkDestroyImageView(dq.device, imageView, nullptr);
+    }
+    vkDestroySwapchainKHR(dq.device, swapchainInfo.swapchain, nullptr);
+    vkDestroyDevice(dq.device, nullptr);
     vkDestroySurfaceKHR(instance, surface, nullptr);
     vkDestroyInstance(instance, nullptr);
     glfwDestroyWindow(window);
