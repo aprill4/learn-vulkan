@@ -713,6 +713,43 @@ dependency.dstSubpass = 1;  // 子通道 1 才能开始
 
 ---
 
+## Q19: Attachment 是数据还是内存块？
+
+### 答案：Attachment Description 只是"描述"，不是数据
+
+```
+VkAttachmentDescription (附件描述)
+    "这个渲染目标应该是什么格式、怎么处理"
+    ↓
+    │  Render Pass 只是"蓝图"
+    │  真正的内存在 Framebuffer 里绑定
+    ↓
+VkFramebuffer
+    attachments[0] = swapchainImageView  ← 真正的内存
+```
+
+### 各对象的职责
+
+| 对象 | 是什么 | 包含内存吗 |
+|------|--------|-----------|
+| `VkAttachmentDescription` | 附件的**规格说明** | ❌ 只是描述 |
+| `VkRenderPass` | 渲染操作的**蓝图** | ❌ 不包含内存 |
+| `VkImageView` | 指向 Image 的**视图** | ❌ 只是引用 |
+| `VkImage` | 实际的**内存块** | ✅ 真正的数据 |
+| `VkFramebuffer` | 把 ImageView 和 RenderPass **绑定** | ❌ 只是组合引用 |
+
+### 类比
+
+```
+Render Pass ≈ 建筑图纸（"需要 3 个房间"）
+Attachment Description ≈ 房间规格（"卧室 20 平米"）
+Framebuffer ≈ 实际建好的楼（组合引用）
+ImageView ≈ 钥匙（访问方式）
+Image ≈ 房间本身（真正的内存）
+```
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
