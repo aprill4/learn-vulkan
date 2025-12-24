@@ -625,6 +625,94 @@ vkDestroySwapchainKHR(device, swapchain, nullptr);
 
 ---
 
+## Q17: Render Pass 是什么？
+
+### 定义
+
+Render Pass 定义了渲染操作的"结构"：
+- 使用哪些附件（颜色、深度等）
+- 附件在渲染前后的状态（清空/保留/不关心）
+- 子通道之间的依赖关系
+
+### 核心概念
+
+| 概念 | 含义 |
+|------|------|
+| **Attachment** | 渲染目标（颜色缓冲、深度缓冲等） |
+| **Subpass** | 一个渲染阶段，使用某些附件 |
+| **Dependency** | 子通道之间的执行顺序和内存依赖 |
+
+### loadOp 和 storeOp
+
+```cpp
+colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;   // 渲染前清空
+colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // 渲染后保存
+```
+
+| loadOp | 含义 |
+|--------|------|
+| `CLEAR` | 清空为指定颜色 |
+| `LOAD` | 保留之前的内容 |
+| `DONT_CARE` | 不关心（可能是垃圾数据） |
+
+| storeOp | 含义 |
+|---------|------|
+| `STORE` | 保存渲染结果 |
+| `DONT_CARE` | 不需要保存（如临时深度缓冲） |
+
+---
+
+## Q18: 多 Render Pass 如何工作？
+
+### 场景示例：延迟渲染
+
+```
+Render Pass 1: G-Buffer Pass
+├── 输出: 位置图、法线图、颜色图、深度图
+└── finalLayout = SHADER_READ_ONLY（供 Pass 2 读取）
+
+          │ 依赖
+          ▼
+
+Render Pass 2: Lighting Pass
+├── 输入: 读取 Pass 1 的输出
+└── 输出: Swapchain Image（显示到屏幕）
+```
+
+### 依赖关系处理
+
+**方式 1: Pipeline Barrier（两个 Render Pass 之间）**
+```cpp
+vkCmdEndRenderPass(cmd);  // 结束 Pass 1
+
+vkCmdPipelineBarrier(cmd,
+    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,  // Pass 1 输出完成
+    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,          // Pass 2 读取
+    ...);
+
+vkCmdBeginRenderPass(cmd, &pass2Info, ...);  // 开始 Pass 2
+```
+
+**方式 2: Subpass Dependency（同一 Render Pass 内的多个 Subpass）**
+```cpp
+VkSubpassDependency dependency{};
+dependency.srcSubpass = 0;  // 子通道 0 完成后
+dependency.dstSubpass = 1;  // 子通道 1 才能开始
+```
+
+### 多 Render Pass vs 多 Subpass
+
+| 方式 | 优点 | 缺点 | 适用场景 |
+|------|------|------|----------|
+| **多 Render Pass** | 灵活，可不同分辨率 | 可能有开销 | 后处理、阴影贴图 |
+| **多 Subpass** | 移动端优化好 | 必须同分辨率 | 延迟渲染、MSAA |
+
+### 我们的三角形为什么只需要 1 个 Render Pass？
+
+直接输出到屏幕，不需要中间纹理，不需要多 Pass。
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？

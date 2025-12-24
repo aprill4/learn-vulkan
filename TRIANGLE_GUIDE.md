@@ -201,10 +201,28 @@ vkCreateImageView(device, &createInfo, nullptr, &imageView);
 
 ---
 
-## 第三阶段：渲染管线 ⏳ (下一步)
+## 第三阶段：渲染管线 ⏳ (当前进度)
 
-### 步骤 9：创建 Render Pass
-⏳ 待实现
+### 步骤 9：创建 Render Pass ✅
+Render Pass 定义渲染操作的结构：附件、子通道、依赖。
+
+```cpp
+// 颜色附件描述
+VkAttachmentDescription colorAttachment{};
+colorAttachment.format = swapchainFormat;
+colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;    // 渲染前清空
+colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;  // 渲染后保存
+colorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+colorAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+
+// 子通道
+VkSubpassDescription subpass{};
+subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+subpass.colorAttachmentCount = 1;
+subpass.pColorAttachments = &colorAttachmentRef;
+
+vkCreateRenderPass(device, &renderPassInfo, nullptr, &renderPass);
+```
 
 ### 步骤 10：编写着色器
 ⏳ 待实现

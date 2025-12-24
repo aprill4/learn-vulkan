@@ -12,6 +12,9 @@
  *   步骤 6: 创建 Swapchain
  *   步骤 7: 获取 Swapchain Images
  *   步骤 8: 创建 ImageViews
+ *
+ * 第三阶段：渲染管线 (步骤 9-13)
+ *   步骤 9: 创建 Render Pass
  */
 
 #define GLFW_INCLUDE_VULKAN
@@ -601,6 +604,90 @@ std::vector<VkImageView> createImageViews(
 }
 
 // ============================================================================
+// 步骤 9: 创建 Render Pass
+// ============================================================================
+
+/**
+ * Render Pass 定义了渲染操作的"结构"：
+ * - 使用哪些附件（颜色、深度等）
+ * - 附件在渲染前后的状态
+ * - 子通道之间的依赖关系
+ *
+ * 对于简单的三角形，我们只需要：
+ * - 1 个颜色附件（swapchain image）
+ * - 1 个子通道（绘制三角形）
+ */
+
+VkRenderPass createRenderPass(VkDevice device, VkFormat swapchainFormat) {
+    // ===== 附件描述 =====
+    // 描述我们要渲染到的图像
+    VkAttachmentDescription colorAttachment{};
+    colorAttachment.format = swapchainFormat;           // 格式必须匹配 swapchain
+    colorAttachment.samples = VK_SAMPLE_COUNT_1_BIT;    // 不使用多重采样
+    
+    // 渲染前对附件做什么
+    colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;   // 清空为背景色
+    // 渲染后对附件做什么
+    colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // 保存渲染结果
+    
+    // 模板缓冲（我们不用）
+    colorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    colorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    
+    // 图像布局转换
+    colorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;       // 渲染前：不关心
+    colorAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;   // 渲染后：准备呈现
+
+    // ===== 子通道 =====
+    // 子通道引用附件
+    VkAttachmentReference colorAttachmentRef{};
+    colorAttachmentRef.attachment = 0;  // 引用第 0 个附件（colorAttachment）
+    colorAttachmentRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+    // 定义子通道
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;  // 图形管线
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &colorAttachmentRef;
+
+    // ===== 子通道依赖 =====
+    // 确保在开始渲染前，swapchain image 已经可用
+    VkSubpassDependency dependency{};
+    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;  // 外部（之前的操作）
+    dependency.dstSubpass = 0;                     // 我们的子通道
+    
+    // 等待颜色附件输出阶段完成
+    dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependency.srcAccessMask = 0;
+    
+    // 然后才能写入颜色附件
+    dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+
+    // ===== 创建 Render Pass =====
+    VkRenderPassCreateInfo renderPassInfo{};
+    renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    renderPassInfo.attachmentCount = 1;
+    renderPassInfo.pAttachments = &colorAttachment;
+    renderPassInfo.subpassCount = 1;
+    renderPassInfo.pSubpasses = &subpass;
+    renderPassInfo.dependencyCount = 1;
+    renderPassInfo.pDependencies = &dependency;
+
+    VkRenderPass renderPass;
+    VkResult result = vkCreateRenderPass(device, &renderPassInfo, nullptr, &renderPass);
+    if (result != VK_SUCCESS) {
+        fail("Failed to create render pass", result);
+    }
+
+    std::printf("[步骤9] ✓ Render Pass 创建成功\n");
+    std::printf("        附件数量: 1 (颜色)\n");
+    std::printf("        子通道数量: 1\n");
+
+    return renderPass;
+}
+
+// ============================================================================
 // 主函数
 // ============================================================================
 
@@ -638,7 +725,13 @@ int main() {
     std::vector<VkImageView> imageViews = createImageViews(
         dq.device, swapchainImages, swapchainInfo.imageFormat);
 
-    std::printf("\n=== 第二阶段完成！关闭窗口退出 ===\n");
+    // ===== 第三阶段：渲染管线 =====
+    std::printf("\n--- 第三阶段：渲染管线 ---\n");
+
+    // 步骤 9: 创建 Render Pass
+    VkRenderPass renderPass = createRenderPass(dq.device, swapchainInfo.imageFormat);
+
+    std::printf("\n=== 步骤 9 完成！关闭窗口退出 ===\n");
 
     // 显示窗口，等待关闭
     while (!glfwWindowShouldClose(window)) {
@@ -646,6 +739,7 @@ int main() {
     }
 
     // 清理资源（逆序销毁）
+    vkDestroyRenderPass(dq.device, renderPass, nullptr);
     for (auto imageView : imageViews) {
         vkDestroyImageView(dq.device, imageView, nullptr);
     }
