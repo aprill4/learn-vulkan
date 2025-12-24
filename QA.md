@@ -510,6 +510,121 @@ VK_PRESENT_MODE_FIFO_KHR     // 保底，所有设备都支持
 
 ---
 
+## Q14: 为什么 Swapchain 和 ImageView 要分开创建？
+
+### Image vs ImageView
+
+| 对象 | 是什么 | 类比 |
+|------|--------|------|
+| **Image** | 原始内存块（像素数据） | 电视屏幕的物理像素 |
+| **ImageView** | 定义如何解读这块内存 | 遥控器/接口 |
+
+### 同一个 Image 可以有多种解读方式
+
+```cpp
+VkImage image;  // 原始图像数据
+
+// View 1: 当作 2D 彩色图像
+ImageView colorView { .format = VK_FORMAT_B8G8R8A8_SRGB };
+
+// View 2: 只看红色通道（用于特效）
+ImageView redChannelView { .components.r/g/b = SWIZZLE_R };
+
+// View 3: 当作数组的某一层（用于立方体贴图）
+ImageView layer0View { .baseArrayLayer = 0 };
+```
+
+### Vulkan 设计哲学：分离关注点
+
+- **Swapchain** 只管"有几个缓冲区、什么格式"
+- **ImageView** 管"着色器怎么读这个图像"
+
+---
+
+## Q15: Swapchain 中的 Image 是什么时候创建的？
+
+### 答案：Swapchain 创建时自动创建
+
+```cpp
+// Swapchain 创建时，Image 已经被驱动创建好了
+vkCreateSwapchainKHR(device, &createInfo, nullptr, &swapchain);
+
+// 我们只是"获取"这些 Image 的句柄，不是创建它们
+vkGetSwapchainImagesKHR(device, swapchain, &count, images.data());
+
+// ImageView 是我们真正创建的，告诉 GPU 如何解读
+for (auto image : images) {
+    vkCreateImageView(device, &viewInfo, nullptr, &imageView);
+}
+```
+
+### 谁创建、谁销毁
+
+| 对象 | 谁创建 | 谁销毁 |
+|------|--------|--------|
+| Swapchain | 我们 | 我们 |
+| Image | Swapchain（驱动） | Swapchain（驱动） |
+| ImageView | 我们 | 我们 |
+
+### 销毁顺序
+
+```cpp
+// 1. 销毁 ImageView（我们创建的）
+for (auto view : imageViews) {
+    vkDestroyImageView(device, view, nullptr);
+}
+
+// 2. 销毁 Swapchain（内部的 Image 自动销毁）
+vkDestroySwapchainKHR(device, swapchain, nullptr);
+
+// 注意：不需要 vkDestroyImage()，因为我们没有创建 Image
+```
+
+---
+
+## Q16: Swapchain 和其中 Image 的作用？
+
+### Swapchain 的作用：管理显示缓冲区轮换
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                      Swapchain                          │
+│  "我管理 3 个缓冲区，轮流给你渲染，然后送到屏幕"           │
+├─────────────────────────────────────────────────────────┤
+│   ┌─────────┐    ┌─────────┐    ┌─────────┐             │
+│   │ Image 0 │    │ Image 1 │    │ Image 2 │             │
+│   │ 正在显示 │    │ 等待显示 │    │ 正在渲染 │             │
+│   └─────────┘    └─────────┘    └─────────┘             │
+└─────────────────────────────────────────────────────────┘
+```
+
+### 渲染流程
+
+```
+帧 1:
+├── vkAcquireNextImageKHR()  →  "给我一个可用的 Image"  →  拿到 Image 2
+├── 录制命令: "在 Image 2 上画三角形"
+├── vkQueueSubmit()          →  GPU 开始渲染
+└── vkQueuePresentKHR()      →  "Image 2 渲染好了，显示它"
+
+帧 2:
+├── vkAcquireNextImageKHR()  →  拿到 Image 0
+├── 渲染到 Image 0
+└── 呈现 Image 0
+
+... 循环 ...
+```
+
+### 为什么需要多个 Image
+
+```
+1 个（单缓冲）：渲染时屏幕直接显示，会撕裂
+2 个（双缓冲）：画完交换，无撕裂，但 GPU 可能等待
+3 个（三缓冲）：GPU 总有活干，最流畅
+```
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
