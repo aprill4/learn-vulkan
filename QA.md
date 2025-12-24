@@ -826,6 +826,53 @@ Shader 输出 **直接写入** Image，不需要从 Framebuffer 复制到 Image�
 
 ---
 
+## Q22: 三缓冲时怎么写 Framebuffer？
+
+### 答案：每个 Swapchain Image 一个 Framebuffer
+
+```
+Swapchain (3 个 Image)
+├── Image 0  ──▶  ImageView 0  ──▶  Framebuffer 0
+├── Image 1  ──▶  ImageView 1  ──▶  Framebuffer 1
+└── Image 2  ──▶  ImageView 2  ──▶  Framebuffer 2
+```
+
+### 代码
+
+```cpp
+std::vector<VkFramebuffer> framebuffers(imageViews.size());  // 3 个
+
+for (size_t i = 0; i < imageViews.size(); i++) {
+    VkFramebufferCreateInfo info{};
+    info.renderPass = renderPass;
+    info.pAttachments = &imageViews[i];  // 每个用不同的 ImageView
+    info.width = extent.width;
+    info.height = extent.height;
+    vkCreateFramebuffer(device, &info, nullptr, &framebuffers[i]);
+}
+```
+
+### 渲染时选择对应的 Framebuffer
+
+```cpp
+uint32_t imageIndex;
+vkAcquireNextImageKHR(..., &imageIndex);  // 可能返回 0, 1, 或 2
+
+beginInfo.framebuffer = framebuffers[imageIndex];  // 用对应的
+vkCmdBeginRenderPass(cmd, &beginInfo, ...);
+```
+
+### 对应关系
+
+| 缓冲数量 | Image | ImageView | Framebuffer |
+|----------|-------|-----------|-------------|
+| 双缓冲 | 2 | 2 | 2 |
+| 三缓冲 | 3 | 3 | 3 |
+
+**1:1:1 对应**
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
