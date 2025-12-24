@@ -788,6 +788,44 @@ subpass1.pInputAttachments = { attachment = 0 };
 
 ---
 
+## Q21: Framebuffer 存储 Shader 输出吗？
+
+### 答案：不！Framebuffer 只是引用，不存储数据
+
+```
+错误理解 ❌
+  Shader → Framebuffer (存数据) → 复制到 Image → 显示
+
+正确理解 ✅
+  Shader → 直接写入 Image（通过 Framebuffer 引用）→ 显示
+```
+
+### 各对象的职责
+
+| 对象 | 是什么 | 存储数据吗 |
+|------|--------|-----------|
+| **Image** | 实际的内存块 | ✅ 存储 |
+| **ImageView** | 引用 Image | ❌ 只是引用 |
+| **Framebuffer** | 引用 ImageView 的集合 | ❌ 只是引用 |
+
+### 渲染时的数据流
+
+```
+Shader 输出
+    ↓
+Framebuffer (引用) → ImageView (引用) → Image (内存)
+                                            ↓
+                                        显示到屏幕
+```
+
+### 没有"复制"步骤
+
+Shader 输出 **直接写入** Image，不需要从 Framebuffer 复制到 Image。
+
+**Framebuffer = "渲染时用哪些 Image"的指针集合**
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
