@@ -1449,6 +1449,175 @@ renderFinishedSemaphore: 确保显示时渲染已完成
 
 ---
 
+## Q31: 信号量的"发出"和"等待"是什么意思？什么时候代表 image 可用？
+
+### 信号量的两种状态
+
+```
+UNSIGNALED（未发出）: 红灯 🚦
+SIGNALED（已发出）:   绿灯 🟢
+```
+
+### "发出"（Signal）是什么意思？
+
+**发出 = 将信号量从 UNSIGNALED 变为 SIGNALED**
+
+```cpp
+// 发出信号量的方式：
+
+// 方式 1: API 自动发出（最常见）
+vkAcquireNextImageKHR(..., semaphore, ...);
+// 驱动内部：semaphore 状态 = UNSIGNALED → SIGNALED
+
+vkQueueSubmit(..., signalSemaphores = {semaphore}, ...);
+// GPU 完成时：semaphore 状态 = UNSIGNALED → SIGNALED
+
+// 方式 2: 手动发出（很少用）
+vkSignalSemaphore(device, {semaphore});
+```
+
+### "等待"（Wait）是什么意思？
+
+**等待 = 阻塞直到信号量变为 SIGNALED，然后消费它（变回 UNSIGNALED）**
+
+```cpp
+// 等待信号量的方式：
+
+vkQueueSubmit(graphicsQueue, {
+    .waitSemaphores = {semaphore},  // GPU 会等待这个信号量
+    ...
+});
+// 如果 semaphore = UNSIGNALED：GPU 阻塞，不执行命令
+// 如果 semaphore = SIGNALED：GPU 立即执行，semaphore 变回 UNSIGNALED
+```
+
+### 类比：红绿灯
+
+```
+发出信号 = 绿灯亮了 🟢
+等待信号 = 在红灯前停车，等绿灯 🚦
+
+imageAvailableSemaphore:
+  红灯 → vkAcquireNextImageKHR → 绿灯 🟢
+  绿灯 → vkQueueSubmit (wait) → 红灯（被消费）
+```
+
+### 什么时候代表 image 可用？
+
+#### 场景：swapchain 有 3 个 image
+
+```
+初始状态：
+┌─────────┐  ┌─────────┐  ┌─────────┐
+│ Image 0 │  │ Image 1 │  │ Image 2 │
+│ 空闲    │  │ 空闲    │  │ 空闲    │
+└─────────┘  └─────────┘  └─────────┘
+```
+
+#### 调用 vkAcquireNextImageKHR
+
+```cpp
+uint32_t imageIndex;
+vkAcquireNextImageKHR(device, swapchain, UINT64_MAX,
+                       imageAvailableSemaphore, VK_NULL_HANDLE, &imageIndex);
+```
+
+**驱动内部发生了什么：**
+
+```
+1. 驱动查找一个"空闲"的 image（例如 Image 1）
+2. 标记 Image 1 为"正在使用"
+3. 返回 imageIndex = 1
+4. 自动发出信号：imageAvailableSemaphore = SIGNALED 🟢
+```
+
+**此时的状态：**
+
+```
+┌─────────┐  ┌─────────┐  ┌─────────┐
+│ Image 0 │  │ Image 1 │  │ Image 2 │
+│ 空闲    │  │ 正在使用│  │ 空闲    │  ← imageIndex = 1
+└─────────┘  └─────────┘  └─────────┘
+
+imageAvailableSemaphore = SIGNALED 🟢
+含义："Image 1 现在可以安全地用于渲染了"
+```
+
+### 完整的生命周期示例
+
+```cpp
+// ===== 时刻 T0: 获取 image =====
+uint32_t imageIndex;
+vkAcquireNextImageKHR(device, swapchain, UINT64_MAX,
+                       imageAvailableSemaphore, VK_NULL_HANDLE, &imageIndex);
+// imageAvailableSemaphore: UNSIGNALED → SIGNALED 🟢
+// 含义："Image 1 现在可以用了！"
+
+// ===== 时刻 T1: 提交渲染命令 =====
+vkQueueSubmit(graphicsQueue, {
+    .waitSemaphores = {imageAvailableSemaphore},  // 等待信号
+    .commandBuffers = {commandBuffer},
+    ...
+});
+// GPU 看到 imageAvailableSemaphore = SIGNALED 🟢
+// GPU 开始执行命令（渲染到 Image 1）
+// imageAvailableSemaphore: SIGNALED → UNSIGNALED 🚦（被消费）
+
+// ===== 时刻 T2: 渲染完成 =====
+// GPU 完成渲染
+vkQueueSubmit(..., {
+    .signalSemaphores = {renderFinishedSemaphore},  // 发出信号
+    ...
+});
+// renderFinishedSemaphore: UNSIGNALED → SIGNALED 🟢
+// 含义："渲染完成了！"
+
+// ===== 时刻 T3: 呈现 =====
+vkQueuePresentKHR(presentQueue, {
+    .waitSemaphores = {renderFinishedSemaphore},  // 等待信号
+    .imageIndices = {imageIndex},
+    ...
+});
+// 呈现队列看到 renderFinishedSemaphore = SIGNALED 🟢
+// 开始显示 Image 1
+// renderFinishedSemaphore: SIGNALED → UNSIGNALED 🚦（被消费）
+// Image 1 显示完成后，驱动标记为"空闲"，可以再次获取
+```
+
+### 为什么需要等待？
+
+**如果没有等待 imageAvailableSemaphore：**
+
+```
+错误情况：
+1. vkAcquireNextImageKHR 返回 imageIndex = 1
+2. 立即提交渲染命令（不等待）
+3. 但 Image 1 可能还在被显示（上一帧）
+4. 结果：渲染覆盖了正在显示的图像 → 撕裂/闪烁 ❌
+```
+
+**有了等待：**
+
+```
+正确情况：
+1. vkAcquireNextImageKHR 返回 imageIndex = 1
+2. 发出 imageAvailableSemaphore = SIGNALED 🟢
+3. 提交渲染命令，等待 imageAvailableSemaphore
+4. GPU 确保 Image 1 真正可用后才开始渲染 ✅
+```
+
+### 总结
+
+| 概念 | 含义 | 状态变化 |
+|------|------|----------|
+| **发出** | 将信号量设为 SIGNALED 🟢 | UNSIGNALED → SIGNALED |
+| **等待** | 阻塞直到 SIGNALED，然后消费 | SIGNALED → UNSIGNALED |
+| **image 可用** | `vkAcquireNextImageKHR` 返回且发出信号 | 驱动保证可以安全使用 |
+
+**"image 可用" = `vkAcquireNextImageKHR` 成功返回 + `imageAvailableSemaphore` 变为 SIGNALED**
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
