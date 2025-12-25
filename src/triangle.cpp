@@ -24,6 +24,9 @@
  *   步骤 14: 创建 Command Pool
  *   步骤 15: 分配 Command Buffers
  *   步骤 16: 创建同步对象
+ *
+ * 第五阶段：渲染循环 (步骤 17)
+ *   步骤 17: 主循环（录制命令、提交、呈现）
  */
 
 #define GLFW_INCLUDE_VULKAN
@@ -1044,6 +1047,153 @@ SyncObjects createSyncObjects(VkDevice device, uint32_t maxFramesInFlight) {
 }
 
 // ============================================================================
+// 步骤 17: 渲染循环
+// ============================================================================
+
+/**
+ * 录制渲染命令到 Command Buffer
+ */
+void recordCommandBuffer(
+    VkCommandBuffer commandBuffer,
+    uint32_t imageIndex,
+    VkRenderPass renderPass,
+    VkFramebuffer framebuffer,
+    VkExtent2D extent,
+    VkPipeline graphicsPipeline
+) {
+    // 开始录制
+    VkCommandBufferBeginInfo beginInfo{};
+    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    beginInfo.flags = 0;
+    beginInfo.pInheritanceInfo = nullptr;
+    
+    VkResult result = vkBeginCommandBuffer(commandBuffer, &beginInfo);
+    if (result != VK_SUCCESS) {
+        fail("Failed to begin recording command buffer", result);
+    }
+    
+    // 开始 Render Pass
+    VkRenderPassBeginInfo renderPassInfo{};
+    renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    renderPassInfo.renderPass = renderPass;
+    renderPassInfo.framebuffer = framebuffer;
+    renderPassInfo.renderArea.offset = {0, 0};
+    renderPassInfo.renderArea.extent = extent;
+    
+    // 清空颜色（背景色）
+    VkClearValue clearColor = {{{0.0f, 0.0f, 0.0f, 1.0f}}};  // 黑色
+    renderPassInfo.clearValueCount = 1;
+    renderPassInfo.pClearValues = &clearColor;
+    
+    vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+    
+    // 绑定 Pipeline
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
+    
+    // 绘制三角形（3 个顶点，1 个实例）
+    vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+    
+    // 结束 Render Pass
+    vkCmdEndRenderPass(commandBuffer);
+    
+    // 结束录制
+    result = vkEndCommandBuffer(commandBuffer);
+    if (result != VK_SUCCESS) {
+        fail("Failed to record command buffer", result);
+    }
+}
+
+/**
+ * 渲染一帧
+ */
+void drawFrame(
+    VkDevice device,
+    VkQueue graphicsQueue,
+    VkQueue presentQueue,
+    VkSwapchainKHR swapchain,
+    const std::vector<VkFramebuffer>& framebuffers,
+    VkRenderPass renderPass,
+    VkExtent2D extent,
+    VkPipeline graphicsPipeline,
+    const std::vector<VkCommandBuffer>& commandBuffers,
+    SyncObjects& syncObjects,
+    uint32_t currentFrame
+) {
+    // 1. 等待上一帧完成（确保不会覆盖 in-flight frame）
+    vkWaitForFences(device, 1, &syncObjects.inFlightFences[currentFrame], VK_TRUE, UINT64_MAX);
+    
+    // 2. 获取下一个可用的 swapchain image
+    uint32_t imageIndex;
+    VkResult result = vkAcquireNextImageKHR(
+        device, swapchain, UINT64_MAX,
+        syncObjects.imageAvailableSemaphores[currentFrame],
+        VK_NULL_HANDLE, &imageIndex);
+    
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
+        // Swapchain 需要重建（窗口大小改变），暂时忽略
+        return;
+    } else if (result != VK_SUCCESS) {
+        fail("Failed to acquire swapchain image", result);
+    }
+    
+    // 3. 重置 Fence（准备用于这帧）
+    vkResetFences(device, 1, &syncObjects.inFlightFences[currentFrame]);
+    
+    // 4. 重置并录制 Command Buffer
+    vkResetCommandBuffer(commandBuffers[currentFrame], 0);
+    recordCommandBuffer(
+        commandBuffers[currentFrame],
+        imageIndex,
+        renderPass,
+        framebuffers[imageIndex],
+        extent,
+        graphicsPipeline);
+    
+    // 5. 提交命令到图形队列
+    VkSubmitInfo submitInfo{};
+    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    
+    // 等待 swapchain image 可用
+    VkSemaphore waitSemaphores[] = {syncObjects.imageAvailableSemaphores[currentFrame]};
+    VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
+    submitInfo.waitSemaphoreCount = 1;
+    submitInfo.pWaitSemaphores = waitSemaphores;
+    submitInfo.pWaitDstStageMask = waitStages;
+    
+    // 提交的命令缓冲
+    submitInfo.commandBufferCount = 1;
+    submitInfo.pCommandBuffers = &commandBuffers[currentFrame];
+    
+    // 渲染完成后发出信号
+    VkSemaphore signalSemaphores[] = {syncObjects.renderFinishedSemaphores[currentFrame]};
+    submitInfo.signalSemaphoreCount = 1;
+    submitInfo.pSignalSemaphores = signalSemaphores;
+    
+    result = vkQueueSubmit(graphicsQueue, 1, &submitInfo, syncObjects.inFlightFences[currentFrame]);
+    if (result != VK_SUCCESS) {
+        fail("Failed to submit draw command buffer", result);
+    }
+    
+    // 6. 呈现到屏幕
+    VkPresentInfoKHR presentInfo{};
+    presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    presentInfo.waitSemaphoreCount = 1;
+    presentInfo.pWaitSemaphores = signalSemaphores;  // 等待渲染完成
+    
+    presentInfo.swapchainCount = 1;
+    presentInfo.pSwapchains = &swapchain;
+    presentInfo.pImageIndices = &imageIndex;
+    presentInfo.pResults = nullptr;
+    
+    result = vkQueuePresentKHR(presentQueue, &presentInfo);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
+        // Swapchain 需要重建，暂时忽略
+    } else if (result != VK_SUCCESS) {
+        fail("Failed to present swapchain image", result);
+    }
+}
+
+// ============================================================================
 // 主函数
 // ============================================================================
 
@@ -1116,12 +1266,45 @@ int main() {
     // 步骤 16: 创建同步对象
     SyncObjects syncObjects = createSyncObjects(dq.device, maxFramesInFlight);
 
-    std::printf("\n=== 步骤 16 完成！关闭窗口退出 ===\n");
+    // ===== 第五阶段：渲染循环 =====
+    std::printf("\n--- 第五阶段：渲染循环 ---\n");
+    std::printf("=== 开始渲染！关闭窗口退出 ===\n\n");
 
-    // 显示窗口，等待关闭
+    uint32_t currentFrame = 0;
+    uint32_t frameCount = 0;
+
+    // 主循环
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
+        
+        // 步骤 17: 渲染一帧
+        drawFrame(
+            dq.device,
+            dq.graphicsQueue,
+            dq.presentQueue,
+            swapchainInfo.swapchain,
+            framebuffers,
+            renderPass,
+            swapchainInfo.extent,
+            graphicsPipeline,
+            commandBuffers,
+            syncObjects,
+            currentFrame);
+        
+        // 循环使用 Command Buffers（0, 1, 0, 1, ...）
+        currentFrame = (currentFrame + 1) % maxFramesInFlight;
+        frameCount++;
+        
+        // 每 60 帧打印一次（约 1 秒，假设 60 FPS）
+        if (frameCount % 60 == 0) {
+            std::printf("已渲染 %u 帧\r", frameCount);
+            std::fflush(stdout);
+        }
     }
+    
+    // 等待所有命令完成
+    vkDeviceWaitIdle(dq.device);
+    std::printf("\n\n渲染循环结束。\n");
 
     // 清理资源（逆序销毁）
     // 同步对象

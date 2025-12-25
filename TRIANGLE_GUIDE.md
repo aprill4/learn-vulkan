@@ -321,10 +321,32 @@ vkCreateFence(device, &fenceInfo, nullptr, &fence);
 
 ---
 
-## 第五阶段：渲染循环
+## 第五阶段：渲染循环 ✅
 
-### 步骤 17：主循环
-⏳ 待实现
+### 步骤 17：主循环 ✅
+每帧执行：获取 image → 录制命令 → 提交 → 呈现。
+
+```cpp
+void drawFrame(...) {
+    // 1. 等待上一帧完成
+    vkWaitForFences(device, 1, &inFlightFences[currentFrame], ...);
+    
+    // 2. 获取下一个 swapchain image
+    vkAcquireNextImageKHR(device, swapchain, ..., &imageIndex);
+    
+    // 3. 录制命令
+    vkCmdBeginRenderPass(cmd, ...);
+    vkCmdBindPipeline(cmd, ...);
+    vkCmdDraw(cmd, 3, 1, 0, 0);  // 画三角形
+    vkCmdEndRenderPass(cmd);
+    
+    // 4. 提交到队列
+    vkQueueSubmit(graphicsQueue, ...);
+    
+    // 5. 呈现到屏幕
+    vkQueuePresentKHR(presentQueue, ...);
+}
+```
 
 ---
 
@@ -346,5 +368,11 @@ vkCreateFence(device, &fenceInfo, nullptr, &fence);
 - [x] 步骤 14：创建 Command Pool
 - [x] 步骤 15：分配 Command Buffers
 - [x] 步骤 16：创建同步对象
-- [ ] 步骤 17：渲染循环
+- [x] 步骤 17：渲染循环
+
+---
+
+## 🎉 完成！
+
+所有 17 个步骤已完成，三角形应该已经显示在窗口中了！
 
