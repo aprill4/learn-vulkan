@@ -266,8 +266,21 @@ pipelineInfo.renderPass = renderPass;
 vkCreateGraphicsPipelines(device, cache, 1, &pipelineInfo, nullptr, &pipeline);
 ```
 
-### 步骤 13：创建 Framebuffers
-⏳ 待实现
+### 步骤 13：创建 Framebuffers ✅
+Framebuffer 把 Render Pass 和实际的 ImageView 绑定在一起。
+
+三缓冲需要 3 个 Framebuffer，每个对应一个 swapchain ImageView。
+
+```cpp
+for (size_t i = 0; i < imageViews.size(); i++) {
+    VkFramebufferCreateInfo info{};
+    info.renderPass = renderPass;        // 必须匹配 Render Pass
+    info.pAttachments = &imageViews[i]; // 绑定对应的 ImageView
+    info.width = extent.width;
+    info.height = extent.height;
+    vkCreateFramebuffer(device, &info, nullptr, &framebuffers[i]);
+}
+```
 
 ---
 
@@ -301,7 +314,11 @@ vkCreateGraphicsPipelines(device, cache, 1, &pipelineInfo, nullptr, &pipeline);
 - [x] 步骤 6：创建 Swapchain
 - [x] 步骤 7：获取 Swapchain Images
 - [x] 步骤 8：创建 ImageViews
-- [ ] 步骤 9-13：渲染管线
+- [x] 步骤 9：创建 Render Pass
+- [x] 步骤 10：加载着色器
+- [x] 步骤 11：创建 Pipeline Layout
+- [x] 步骤 12：创建 Graphics Pipeline
+- [x] 步骤 13：创建 Framebuffers
 - [ ] 步骤 14-16：命令与同步
 - [ ] 步骤 17：渲染循环
 

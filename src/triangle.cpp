@@ -18,6 +18,7 @@
  *   步骤 10: 加载着色器
  *   步骤 11: 创建 Pipeline Layout
  *   步骤 12: 创建 Graphics Pipeline
+ *   步骤 13: 创建 Framebuffers
  */
 
 #define GLFW_INCLUDE_VULKAN
@@ -888,6 +889,45 @@ VkPipeline createGraphicsPipeline(
 }
 
 // ============================================================================
+// 步骤 13: 创建 Framebuffers
+// ============================================================================
+
+/**
+ * Framebuffer 把 Render Pass 和实际的 ImageView 绑定在一起
+ * 
+ * 三缓冲需要 3 个 Framebuffer，每个对应一个 swapchain ImageView
+ */
+
+std::vector<VkFramebuffer> createFramebuffers(
+    VkDevice device,
+    VkRenderPass renderPass,
+    const std::vector<VkImageView>& imageViews,
+    VkExtent2D extent
+) {
+    std::vector<VkFramebuffer> framebuffers(imageViews.size());
+    
+    for (size_t i = 0; i < imageViews.size(); i++) {
+        VkFramebufferCreateInfo framebufferInfo{};
+        framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        framebufferInfo.renderPass = renderPass;  // 必须匹配 Render Pass
+        framebufferInfo.attachmentCount = 1;
+        framebufferInfo.pAttachments = &imageViews[i];  // 绑定对应的 ImageView
+        framebufferInfo.width = extent.width;
+        framebufferInfo.height = extent.height;
+        framebufferInfo.layers = 1;  // 单层（非立体渲染）
+        
+        VkResult result = vkCreateFramebuffer(device, &framebufferInfo, nullptr, &framebuffers[i]);
+        if (result != VK_SUCCESS) {
+            fail("Failed to create framebuffer", result);
+        }
+    }
+    
+    std::printf("[步骤13] ✓ 创建 %zu 个 Framebuffers\n", framebuffers.size());
+    
+    return framebuffers;
+}
+
+// ============================================================================
 // 主函数
 // ============================================================================
 
@@ -938,7 +978,11 @@ int main() {
     VkPipeline graphicsPipeline = createGraphicsPipeline(
         dq.device, renderPass, pipelineLayout, swapchainInfo.extent);
 
-    std::printf("\n=== 步骤 12 完成！关闭窗口退出 ===\n");
+    // 步骤 13: 创建 Framebuffers
+    std::vector<VkFramebuffer> framebuffers = createFramebuffers(
+        dq.device, renderPass, imageViews, swapchainInfo.extent);
+
+    std::printf("\n=== 步骤 13 完成！关闭窗口退出 ===\n");
 
     // 显示窗口，等待关闭
     while (!glfwWindowShouldClose(window)) {
@@ -946,6 +990,9 @@ int main() {
     }
 
     // 清理资源（逆序销毁）
+    for (auto framebuffer : framebuffers) {
+        vkDestroyFramebuffer(dq.device, framebuffer, nullptr);
+    }
     vkDestroyPipeline(dq.device, graphicsPipeline, nullptr);
     vkDestroyPipelineLayout(dq.device, pipelineLayout, nullptr);
     vkDestroyRenderPass(dq.device, renderPass, nullptr);
