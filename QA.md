@@ -1043,6 +1043,79 @@ colorBlending.logicOpEnable = VK_FALSE;       // 也不用 Logic Op
 
 ---
 
+## Q27: Dynamic State 是什么？
+
+### 答案：允许运行时动态改变某些管线状态
+
+**Dynamic State** 允许在录制命令时动态改变某些管线状态，而不需要重新创建管线。
+
+### 固定状态 vs 动态状态
+
+```
+固定状态（Fixed State）:
+  创建管线时设置 → 运行时不能改
+  例如: viewport = (0, 0, 800, 600)
+
+动态状态（Dynamic State）:
+  创建管线时不设置 → 运行时用 vkCmdSetXXX 改
+  例如: vkCmdSetViewport(cmd, 0, 1, &viewport)
+```
+
+### 常见的动态状态
+
+| 动态状态 | 命令 | 用途 |
+|----------|------|------|
+| `VIEWPORT` | `vkCmdSetViewport` | 改变视口大小 |
+| `SCISSOR` | `vkCmdSetScissor` | 改变裁剪区域 |
+| `LINE_WIDTH` | `vkCmdSetLineWidth` | 改变线宽 |
+| `DEPTH_BIAS` | `vkCmdSetDepthBias` | 改变深度偏移 |
+| `BLEND_CONSTANTS` | `vkCmdSetBlendConstants` | 改变混合常量 |
+
+### 示例：视口
+
+**固定状态：**
+```cpp
+// 创建管线时设置，运行时不能改
+VkViewport viewport{};
+viewport.width = 800;
+pipelineInfo.pViewportState = &viewportState;
+```
+
+**动态状态：**
+```cpp
+// 创建管线时声明为动态
+VkDynamicState states[] = {VK_DYNAMIC_STATE_VIEWPORT};
+pipelineInfo.pDynamicState = &dynamicStateInfo;
+
+// 运行时可以改
+vkCmdSetViewport(cmd, 0, 1, &viewport);
+```
+
+### 什么时候用？
+
+| 场景 | 建议 |
+|------|------|
+| 窗口可缩放 | ✅ 用 `DYNAMIC_STATE_VIEWPORT/SCISSOR` |
+| 多视口渲染 | ✅ 用 `DYNAMIC_STATE_VIEWPORT` |
+| 简单固定场景 | ❌ 不用（我们的情况） |
+
+### 性能对比
+
+```
+固定状态: 性能略好，但灵活性差
+动态状态: 灵活性好，但性能略差
+```
+
+### 我们的代码
+
+```cpp
+pipelineInfo.pDynamicState = nullptr;  // 不用动态状态
+```
+
+**原因：** 窗口大小固定，视口固定，不需要运行时改变。
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
