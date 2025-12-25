@@ -15,6 +15,9 @@
  *
  * 第三阶段：渲染管线 (步骤 9-13)
  *   步骤 9: 创建 Render Pass
+ *   步骤 10: 加载着色器
+ *   步骤 11: 创建 Pipeline Layout
+ *   步骤 12: 创建 Graphics Pipeline
  */
 
 #define GLFW_INCLUDE_VULKAN
@@ -25,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <vector>
 
 // ============================================================================
@@ -688,6 +692,202 @@ VkRenderPass createRenderPass(VkDevice device, VkFormat swapchainFormat) {
 }
 
 // ============================================================================
+// 步骤 10: 加载着色器
+// ============================================================================
+
+// 读取 SPIR-V 文件
+std::vector<char> readFile(const std::string& filename) {
+    // 从文件末尾开始读，这样可以获取文件大小
+    std::ifstream file(filename, std::ios::ate | std::ios::binary);
+    
+    if (!file.is_open()) {
+        fail(("Failed to open file: " + filename).c_str());
+    }
+    
+    size_t fileSize = static_cast<size_t>(file.tellg());
+    std::vector<char> buffer(fileSize);
+    
+    file.seekg(0);
+    file.read(buffer.data(), fileSize);
+    file.close();
+    
+    return buffer;
+}
+
+// 创建着色器模块
+VkShaderModule createShaderModule(VkDevice device, const std::vector<char>& code) {
+    VkShaderModuleCreateInfo createInfo{};
+    createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    createInfo.codeSize = code.size();
+    createInfo.pCode = reinterpret_cast<const uint32_t*>(code.data());
+    
+    VkShaderModule shaderModule;
+    VkResult result = vkCreateShaderModule(device, &createInfo, nullptr, &shaderModule);
+    if (result != VK_SUCCESS) {
+        fail("Failed to create shader module", result);
+    }
+    
+    return shaderModule;
+}
+
+// ============================================================================
+// 步骤 11: 创建 Pipeline Layout
+// ============================================================================
+
+VkPipelineLayout createPipelineLayout(VkDevice device) {
+    // 我们的着色器不使用任何 uniform 或 push constant
+    // 所以 layout 是空的
+    VkPipelineLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layoutInfo.setLayoutCount = 0;
+    layoutInfo.pSetLayouts = nullptr;
+    layoutInfo.pushConstantRangeCount = 0;
+    layoutInfo.pPushConstantRanges = nullptr;
+    
+    VkPipelineLayout pipelineLayout;
+    VkResult result = vkCreatePipelineLayout(device, &layoutInfo, nullptr, &pipelineLayout);
+    if (result != VK_SUCCESS) {
+        fail("Failed to create pipeline layout", result);
+    }
+    
+    std::printf("[步骤11] ✓ Pipeline Layout 创建成功 (空布局)\n");
+    
+    return pipelineLayout;
+}
+
+// ============================================================================
+// 步骤 12: 创建 Graphics Pipeline
+// ============================================================================
+
+VkPipeline createGraphicsPipeline(
+    VkDevice device,
+    VkRenderPass renderPass,
+    VkPipelineLayout pipelineLayout,
+    VkExtent2D swapchainExtent
+) {
+    // ===== 加载着色器 =====
+    auto vertCode = readFile("shaders/triangle.vert.spv");
+    auto fragCode = readFile("shaders/triangle.frag.spv");
+    
+    VkShaderModule vertModule = createShaderModule(device, vertCode);
+    VkShaderModule fragModule = createShaderModule(device, fragCode);
+    
+    std::printf("[步骤10] ✓ 着色器加载成功\n");
+    std::printf("        顶点着色器: %zu bytes\n", vertCode.size());
+    std::printf("        片段着色器: %zu bytes\n", fragCode.size());
+    
+    // ===== 着色器阶段 =====
+    VkPipelineShaderStageCreateInfo vertStageInfo{};
+    vertStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    vertStageInfo.stage = VK_SHADER_STAGE_VERTEX_BIT;
+    vertStageInfo.module = vertModule;
+    vertStageInfo.pName = "main";  // 入口函数名
+    
+    VkPipelineShaderStageCreateInfo fragStageInfo{};
+    fragStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    fragStageInfo.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    fragStageInfo.module = fragModule;
+    fragStageInfo.pName = "main";
+    
+    VkPipelineShaderStageCreateInfo shaderStages[] = {vertStageInfo, fragStageInfo};
+    
+    // ===== 顶点输入 =====
+    // 我们的顶点数据硬编码在着色器里，所以不需要顶点缓冲区
+    VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
+    vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vertexInputInfo.vertexBindingDescriptionCount = 0;
+    vertexInputInfo.vertexAttributeDescriptionCount = 0;
+    
+    // ===== 输入装配 =====
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;  // 每 3 个顶点一个三角形
+    inputAssembly.primitiveRestartEnable = VK_FALSE;
+    
+    // ===== 视口和裁剪 =====
+    VkViewport viewport{};
+    viewport.x = 0.0f;
+    viewport.y = 0.0f;
+    viewport.width = static_cast<float>(swapchainExtent.width);
+    viewport.height = static_cast<float>(swapchainExtent.height);
+    viewport.minDepth = 0.0f;
+    viewport.maxDepth = 1.0f;
+    
+    VkRect2D scissor{};
+    scissor.offset = {0, 0};
+    scissor.extent = swapchainExtent;
+    
+    VkPipelineViewportStateCreateInfo viewportState{};
+    viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewportState.viewportCount = 1;
+    viewportState.pViewports = &viewport;
+    viewportState.scissorCount = 1;
+    viewportState.pScissors = &scissor;
+    
+    // ===== 光栅化 =====
+    VkPipelineRasterizationStateCreateInfo rasterizer{};
+    rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    rasterizer.depthClampEnable = VK_FALSE;
+    rasterizer.rasterizerDiscardEnable = VK_FALSE;
+    rasterizer.polygonMode = VK_POLYGON_MODE_FILL;  // 填充三角形
+    rasterizer.lineWidth = 1.0f;
+    rasterizer.cullMode = VK_CULL_MODE_BACK_BIT;    // 背面剔除
+    rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE; // 顺时针为正面
+    rasterizer.depthBiasEnable = VK_FALSE;
+    
+    // ===== 多重采样（关闭）=====
+    VkPipelineMultisampleStateCreateInfo multisampling{};
+    multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisampling.sampleShadingEnable = VK_FALSE;
+    multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    
+    // ===== 颜色混合 =====
+    VkPipelineColorBlendAttachmentState colorBlendAttachment{};
+    colorBlendAttachment.colorWriteMask = 
+        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    colorBlendAttachment.blendEnable = VK_FALSE;  // 不混合，直接覆盖
+    
+    VkPipelineColorBlendStateCreateInfo colorBlending{};
+    colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    colorBlending.logicOpEnable = VK_FALSE;
+    colorBlending.attachmentCount = 1;
+    colorBlending.pAttachments = &colorBlendAttachment;
+    
+    // ===== 创建管线 =====
+    VkGraphicsPipelineCreateInfo pipelineInfo{};
+    pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pipelineInfo.stageCount = 2;
+    pipelineInfo.pStages = shaderStages;
+    pipelineInfo.pVertexInputState = &vertexInputInfo;
+    pipelineInfo.pInputAssemblyState = &inputAssembly;
+    pipelineInfo.pViewportState = &viewportState;
+    pipelineInfo.pRasterizationState = &rasterizer;
+    pipelineInfo.pMultisampleState = &multisampling;
+    pipelineInfo.pDepthStencilState = nullptr;  // 不用深度测试
+    pipelineInfo.pColorBlendState = &colorBlending;
+    pipelineInfo.pDynamicState = nullptr;  // 不用动态状态
+    pipelineInfo.layout = pipelineLayout;
+    pipelineInfo.renderPass = renderPass;
+    pipelineInfo.subpass = 0;  // 使用第 0 个子通道
+    
+    VkPipeline pipeline;
+    VkResult result = vkCreateGraphicsPipelines(
+        device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline);
+    if (result != VK_SUCCESS) {
+        fail("Failed to create graphics pipeline", result);
+    }
+    
+    // 着色器模块可以销毁了（管线已经编译好了）
+    vkDestroyShaderModule(device, fragModule, nullptr);
+    vkDestroyShaderModule(device, vertModule, nullptr);
+    
+    std::printf("[步骤12] ✓ Graphics Pipeline 创建成功\n");
+    
+    return pipeline;
+}
+
+// ============================================================================
 // 主函数
 // ============================================================================
 
@@ -731,7 +931,14 @@ int main() {
     // 步骤 9: 创建 Render Pass
     VkRenderPass renderPass = createRenderPass(dq.device, swapchainInfo.imageFormat);
 
-    std::printf("\n=== 步骤 9 完成！关闭窗口退出 ===\n");
+    // 步骤 11: 创建 Pipeline Layout（步骤 10 在 12 内部完成）
+    VkPipelineLayout pipelineLayout = createPipelineLayout(dq.device);
+
+    // 步骤 10 & 12: 加载着色器 + 创建 Graphics Pipeline
+    VkPipeline graphicsPipeline = createGraphicsPipeline(
+        dq.device, renderPass, pipelineLayout, swapchainInfo.extent);
+
+    std::printf("\n=== 步骤 12 完成！关闭窗口退出 ===\n");
 
     // 显示窗口，等待关闭
     while (!glfwWindowShouldClose(window)) {
@@ -739,6 +946,8 @@ int main() {
     }
 
     // 清理资源（逆序销毁）
+    vkDestroyPipeline(dq.device, graphicsPipeline, nullptr);
+    vkDestroyPipelineLayout(dq.device, pipelineLayout, nullptr);
     vkDestroyRenderPass(dq.device, renderPass, nullptr);
     for (auto imageView : imageViews) {
         vkDestroyImageView(dq.device, imageView, nullptr);

@@ -224,14 +224,47 @@ subpass.pColorAttachments = &colorAttachmentRef;
 vkCreateRenderPass(device, &renderPassInfo, nullptr, &renderPass);
 ```
 
-### 步骤 10：编写着色器
-⏳ 待实现
+### 步骤 10：加载着色器 ✅
+读取 SPIR-V 文件并创建 VkShaderModule。
 
-### 步骤 11：创建 Pipeline Layout
-⏳ 待实现
+```cpp
+// 读取 SPIR-V 文件
+std::vector<char> code = readFile("shaders/triangle.vert.spv");
 
-### 步骤 12：创建 Graphics Pipeline
-⏳ 待实现
+// 创建着色器模块
+VkShaderModuleCreateInfo createInfo{};
+createInfo.codeSize = code.size();
+createInfo.pCode = reinterpret_cast<const uint32_t*>(code.data());
+vkCreateShaderModule(device, &createInfo, nullptr, &shaderModule);
+```
+
+### 步骤 11：创建 Pipeline Layout ✅
+定义着色器使用的资源布局（我们不需要任何 uniform，所以是空的）。
+
+```cpp
+VkPipelineLayoutCreateInfo layoutInfo{};
+layoutInfo.setLayoutCount = 0;          // 无 descriptor set
+layoutInfo.pushConstantRangeCount = 0;  // 无 push constant
+vkCreatePipelineLayout(device, &layoutInfo, nullptr, &pipelineLayout);
+```
+
+### 步骤 12：创建 Graphics Pipeline ✅
+把所有管线状态组合在一起。这是 Vulkan 中最复杂的步骤！
+
+```cpp
+VkGraphicsPipelineCreateInfo pipelineInfo{};
+pipelineInfo.stageCount = 2;                    // 顶点 + 片段
+pipelineInfo.pStages = shaderStages;
+pipelineInfo.pVertexInputState = &vertexInput;  // 顶点输入
+pipelineInfo.pInputAssemblyState = &assembly;   // 三角形列表
+pipelineInfo.pViewportState = &viewport;        // 视口
+pipelineInfo.pRasterizationState = &rasterizer; // 光栅化
+pipelineInfo.pMultisampleState = &multisample;  // 多重采样
+pipelineInfo.pColorBlendState = &colorBlend;    // 颜色混合
+pipelineInfo.layout = pipelineLayout;
+pipelineInfo.renderPass = renderPass;
+vkCreateGraphicsPipelines(device, cache, 1, &pipelineInfo, nullptr, &pipeline);
+```
 
 ### 步骤 13：创建 Framebuffers
 ⏳ 待实现
