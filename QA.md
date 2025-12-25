@@ -1618,7 +1618,196 @@ vkQueuePresentKHR(presentQueue, {
 
 ---
 
+## Q32: vkAcquireNextImageKHR 调用时，imageAvailableSemaphore 的状态是什么？
+
+### API 调用时的状态变化
+
+#### 调用前
+
+```cpp
+// 调用前：semaphore 是 UNSIGNALED
+imageAvailableSemaphore = UNSIGNALED 🚦
+```
+
+#### 调用时
+
+```cpp
+uint32_t imageIndex;
+VkResult result = vkAcquireNextImageKHR(
+    device, 
+    swapchain, 
+    UINT64_MAX,                    // 超时时间（无限等待）
+    imageAvailableSemaphore,       // ← 传入 semaphore
+    VK_NULL_HANDLE, 
+    &imageIndex
+);
+```
+
+**调用时的状态：**
+
+```
+imageAvailableSemaphore = UNSIGNALED 🚦
+（传入时是 UNSIGNALED，告诉驱动"当 image 可用时，发出这个信号"）
+```
+
+#### 调用后（立即返回）
+
+```cpp
+// API 立即返回（不阻塞）
+// result = VK_SUCCESS
+// imageIndex = 1（例如）
+
+// 但此时 semaphore 的状态取决于情况：
+```
+
+**情况 1：image 立即可用（最常见）**
+
+```
+imageAvailableSemaphore = SIGNALED 🟢
+（驱动立即发出信号，因为 image 已经空闲）
+```
+
+**情况 2：image 还在使用中（需要等待）**
+
+```
+imageAvailableSemaphore = UNSIGNALED 🚦
+（驱动会等待，当 image 可用时再发出信号）
+```
+
+### 详细时序
+
+```
+时刻 T0: 调用前
+  imageAvailableSemaphore = UNSIGNALED 🚦
+
+时刻 T1: 调用 vkAcquireNextImageKHR
+  imageAvailableSemaphore = UNSIGNALED 🚦（传入）
+  API 开始查找可用的 image
+
+时刻 T2: API 返回（立即）
+  result = VK_SUCCESS
+  imageIndex = 1
+  
+  如果 Image 1 空闲：
+    imageAvailableSemaphore = SIGNALED 🟢（驱动立即发出）
+  
+  如果 Image 1 还在使用：
+    imageAvailableSemaphore = UNSIGNALED 🚦
+    （驱动会在后台等待，可用时发出信号）
+
+时刻 T3: 稍后（如果之前是 UNSIGNALED）
+  Image 1 变为空闲
+  imageAvailableSemaphore = UNSIGNALED → SIGNALED 🟢（驱动自动发出）
+```
+
+### 实际代码验证
+
+```cpp
+// 调用前
+std::printf("Before: semaphore state = UNSIGNALED\n");
+
+// 调用
+VkResult result = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX,
+                                        imageAvailableSemaphore, nullptr, &imageIndex);
+
+// 调用后（立即检查）
+// 注意：无法直接查询 semaphore 状态，但可以通过等待来验证
+// 如果立即等待，通常不会阻塞（说明已经是 SIGNALED）
+```
+
+### 关键点
+
+| 时刻 | Semaphore 状态 | 说明 |
+|------|----------------|------|
+| **调用前** | UNSIGNALED 🚦 | 初始状态 |
+| **调用时（传入）** | UNSIGNALED 🚦 | 告诉驱动"当可用时发出信号" |
+| **调用后（立即）** | SIGNALED 🟢 或 UNSIGNALED 🚦 | 取决于 image 是否立即可用 |
+| **最终** | SIGNALED 🟢 | 当 image 真正可用时（驱动保证） |
+
+### 为什么用 UINT64_MAX 作为超时？
+
+```cpp
+vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, ...);
+//                                    ↑
+//                              无限等待，直到 image 可用
+```
+
+**含义：** "如果 image 不可用，一直等，直到可用为止"
+
+### 总结
+
+**调用 `vkAcquireNextImageKHR` 时：**
+- 传入的 `imageAvailableSemaphore` 是 **UNSIGNALED** 🚦
+- API 返回时，semaphore **可能立即变为 SIGNALED**（如果 image 立即可用）
+- 或者稍后变为 SIGNALED（如果 image 需要等待）
+- **驱动保证**：当 semaphore 变为 SIGNALED 时，image 真正可用
+
+**简单说：** 调用时是 UNSIGNALED，返回后（或稍后）驱动会自动发出信号。
+
+---
+
+## Q33: 其他 API 调用时 semaphore 的状态
+
+### vkQueueSubmit 调用时
+
+```cpp
+vkQueueSubmit(graphicsQueue, {
+    .waitSemaphores = {imageAvailableSemaphore},      // ← 等待这个
+    .signalSemaphores = {renderFinishedSemaphore},    // ← 完成后发出这个
+    ...
+});
+```
+
+**状态变化：**
+
+| 时刻 | imageAvailableSemaphore | renderFinishedSemaphore |
+|------|------------------------|------------------------|
+| 调用前 | SIGNALED 🟢（从 vkAcquireNextImageKHR） | UNSIGNALED 🚦 |
+| 调用时 | SIGNALED 🟢（GPU 检查） | UNSIGNALED 🚦 |
+| GPU 开始执行 | UNSIGNALED 🚦（被消费） | UNSIGNALED 🚦 |
+| GPU 完成 | UNSIGNALED 🚦 | SIGNALED 🟢（驱动发出） |
+
+### vkQueuePresentKHR 调用时
+
+```cpp
+vkQueuePresentKHR(presentQueue, {
+    .waitSemaphores = {renderFinishedSemaphore},  // ← 等待这个
+    ...
+});
+```
+
+**状态变化：**
+
+| 时刻 | renderFinishedSemaphore |
+|------|------------------------|
+| 调用前 | SIGNALED 🟢（从 vkQueueSubmit） |
+| 调用时 | SIGNALED 🟢（呈现队列检查） |
+| 开始呈现 | UNSIGNALED 🚦（被消费） |
+
+### 完整流程的状态表
+
+```
+API 调用序列：
+
+1. vkAcquireNextImageKHR
+   imageAvailableSemaphore: UNSIGNALED → SIGNALED 🟢
+
+2. vkQueueSubmit (wait imageAvailableSemaphore)
+   imageAvailableSemaphore: SIGNALED → UNSIGNALED 🚦（消费）
+   renderFinishedSemaphore: UNSIGNALED → （等待 GPU）
+
+3. GPU 完成渲染
+   renderFinishedSemaphore: UNSIGNALED → SIGNALED 🟢（驱动发出）
+
+4. vkQueuePresentKHR (wait renderFinishedSemaphore)
+   renderFinishedSemaphore: SIGNALED → UNSIGNALED 🚦（消费）
+```
+
+---
+
 ## 环境问题
+
+### Q: GLFW 报 "Vulkan not supported" 怎么办？
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
 
