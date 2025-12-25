@@ -954,6 +954,46 @@ glslangValidator -V shader.vert -o shader.vert.spv
 
 ---
 
+## Q25: 片段着色器的基本结构？
+
+### 最简单的片段着色器
+
+```glsl
+#version 450
+
+layout(location = 0) in vec3 fragColor;   // 从顶点着色器接收
+layout(location = 0) out vec4 outColor;   // 输出到颜色附件
+
+void main() {
+    outColor = vec4(fragColor, 1.0);  // RGB + Alpha
+}
+```
+
+### 关键概念
+
+| 概念 | 说明 |
+|------|------|
+| `in` 变量 | 从顶点着色器接收，**已被 GPU 自动插值** |
+| `out` 变量 | 输出到 Render Pass 的颜色附件 |
+| `location = 0` | 对应 Render Pass 的第 0 个颜色附件 |
+
+### 插值
+
+```
+顶点着色器输出：
+  顶点 0: fragColor = (1, 0, 0) 红
+  顶点 1: fragColor = (0, 1, 0) 绿
+  顶点 2: fragColor = (0, 0, 1) 蓝
+
+片段着色器接收（三角形内部的像素）：
+  中心点: fragColor ≈ (0.33, 0.33, 0.33) 灰色混合
+  靠近顶点 0: fragColor ≈ (0.8, 0.1, 0.1) 偏红
+```
+
+GPU 自动根据像素位置计算插值，无需手动处理。
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
