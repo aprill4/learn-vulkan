@@ -1170,6 +1170,56 @@ vkWaitForFences(device, 1, &inFlightFences[currentFrame], VK_TRUE, UINT64_MAX);
 
 ---
 
+## Q29: 为什么每帧需要创建 3 个同步对象？
+
+### 答案：为每帧创建 2 个 Semaphore + 1 个 Fence
+
+```cpp
+for (uint32_t i = 0; i < maxFramesInFlight; i++) {
+    vkCreateSemaphore(..., &imageAvailableSemaphores[i]);   // 1
+    vkCreateSemaphore(..., &renderFinishedSemaphores[i]);   // 2
+    vkCreateFence(..., &inFlightFences[i]);                  // 3
+}
+```
+
+### 每帧的 3 个同步对象
+
+| 对象 | 用途 | 信号时机 |
+|------|------|----------|
+| `imageAvailableSemaphore` | swapchain image 可用 | `vkAcquireNextImageKHR` 后 |
+| `renderFinishedSemaphore` | 渲染完成 | `vkQueueSubmit` 后 |
+| `inFlightFence` | 跟踪帧是否还在处理 | `vkQueueSubmit` 时设置 |
+
+### 为什么需要循环？
+
+因为 `maxFramesInFlight = 2`，需要支持 2 帧并发处理，所以每帧都需要自己的同步对象。
+
+```
+时刻 T0: 帧 0 使用 syncObjects[0]
+时刻 T1: 帧 1 使用 syncObjects[1]（帧 0 可能还在处理）
+时刻 T2: 帧 2 使用 syncObjects[0]（帧 0 已完成，可以复用）
+```
+
+### 为什么是 2 个 Semaphore + 1 个 Fence？
+
+| 同步对象 | 同步范围 | 数量 |
+|----------|----------|------|
+| Semaphore | GPU 内部（队列之间） | 2 个 |
+| Fence | CPU ↔ GPU | 1 个 |
+
+### 完整流程
+
+```
+帧 i 的渲染流程：
+
+1. vkWaitForFences(inFlightFences[i])  →  等待上一帧完成
+2. vkAcquireNextImageKHR(...)          →  发出 imageAvailableSemaphores[i] 信号
+3. vkQueueSubmit(..., imageAvailableSemaphores[i], renderFinishedSemaphores[i], inFlightFences[i])
+4. vkQueuePresentKHR(..., renderFinishedSemaphores[i])  →  等待渲染完成再呈现
+```
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
