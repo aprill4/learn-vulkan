@@ -1116,6 +1116,60 @@ pipelineInfo.pDynamicState = nullptr;  // 不用动态状态
 
 ---
 
+## Q28: "In-Flight" 是什么意思？
+
+### 答案：正在处理中、尚未完成
+
+**In-Flight** 指的是正在 GPU 上处理的帧，还没有完成。
+
+### 为什么需要跟踪 In-Flight Frames？
+
+**问题：** 如果 CPU 提交帧的速度 > GPU 处理速度，会覆盖还在使用的资源。
+
+```
+错误情况（没有同步）:
+帧 1: 使用 swapchain image[0] ──▶ GPU 还在处理...
+帧 2: 使用 swapchain image[0] ──▶ 覆盖了！❌
+```
+
+**解决方案：** 用 Fence 跟踪 in-flight frames，确保不会覆盖。
+
+```
+正确情况（有同步）:
+帧 1: 使用 image[0] ──▶ Fence 0 等待中...
+帧 2: 检查 Fence 0 ──▶ 还没完成，等待...
+帧 2: Fence 0 完成 ──▶ 现在可以用 image[0] 了 ✅
+```
+
+### 代码中的体现
+
+```cpp
+const uint32_t maxFramesInFlight = 2;  // 最多 2 帧同时处理
+
+// 渲染循环中：
+uint32_t currentFrame = frameCount % maxFramesInFlight;
+
+// 等待这帧的 Fence（确保不会覆盖还在处理的帧）
+vkWaitForFences(device, 1, &inFlightFences[currentFrame], VK_TRUE, UINT64_MAX);
+```
+
+### 为什么 maxFramesInFlight = 2？
+
+虽然 swapchain 有 3 个 image，但只允许 2 帧并发，避免过度提交。
+
+```
+时刻 T0: 帧 0 在 GPU 上处理
+时刻 T1: 帧 1 在 GPU 上处理（帧 0 可能还在处理）
+时刻 T2: 帧 2 等待（因为已经有 2 帧 in-flight）
+时刻 T3: 帧 0 完成，帧 2 可以开始
+```
+
+### 类比
+
+餐厅（GPU）有 3 张桌子（swapchain images），但只允许 2 桌同时上菜（maxFramesInFlight = 2），第 3 桌要等其中一桌吃完。
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
