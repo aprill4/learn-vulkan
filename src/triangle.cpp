@@ -19,6 +19,11 @@
  *   步骤 11: 创建 Pipeline Layout
  *   步骤 12: 创建 Graphics Pipeline
  *   步骤 13: 创建 Framebuffers
+ *
+ * 第四阶段：命令与同步 (步骤 14-16)
+ *   步骤 14: 创建 Command Pool
+ *   步骤 15: 分配 Command Buffers
+ *   步骤 16: 创建同步对象
  */
 
 #define GLFW_INCLUDE_VULKAN
@@ -928,6 +933,117 @@ std::vector<VkFramebuffer> createFramebuffers(
 }
 
 // ============================================================================
+// 步骤 14: 创建 Command Pool
+// ============================================================================
+
+/**
+ * Command Pool 是 Command Buffer 的分配器
+ * 
+ * 每个队列族有自己的 Command Pool，从哪个队列族提交命令，
+ * 就从哪个队列族的 Pool 分配 Command Buffer
+ */
+
+VkCommandPool createCommandPool(VkDevice device, uint32_t graphicsQueueFamily) {
+    VkCommandPoolCreateInfo poolInfo{};
+    poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;  // 允许重置命令缓冲
+    poolInfo.queueFamilyIndex = graphicsQueueFamily;  // 从图形队列族分配
+    
+    VkCommandPool commandPool;
+    VkResult result = vkCreateCommandPool(device, &poolInfo, nullptr, &commandPool);
+    if (result != VK_SUCCESS) {
+        fail("Failed to create command pool", result);
+    }
+    
+    std::printf("[步骤14] ✓ Command Pool 创建成功\n");
+    
+    return commandPool;
+}
+
+// ============================================================================
+// 步骤 15: 分配 Command Buffers
+// ============================================================================
+
+/**
+ * Command Buffer 用于录制渲染命令
+ * 
+ * 我们为每个 swapchain image 分配一个 Command Buffer
+ * （虽然可以复用，但为了简单，每个 image 一个）
+ */
+
+std::vector<VkCommandBuffer> allocateCommandBuffers(
+    VkDevice device,
+    VkCommandPool commandPool,
+    uint32_t count
+) {
+    VkCommandBufferAllocateInfo allocInfo{};
+    allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    allocInfo.commandPool = commandPool;
+    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;  // 主命令缓冲（可以直接提交）
+    allocInfo.commandBufferCount = count;
+    
+    std::vector<VkCommandBuffer> commandBuffers(count);
+    VkResult result = vkAllocateCommandBuffers(device, &allocInfo, commandBuffers.data());
+    if (result != VK_SUCCESS) {
+        fail("Failed to allocate command buffers", result);
+    }
+    
+    std::printf("[步骤15] ✓ 分配 %u 个 Command Buffers\n", count);
+    
+    return commandBuffers;
+}
+
+// ============================================================================
+// 步骤 16: 创建同步对象
+// ============================================================================
+
+/**
+ * 同步对象用于协调 CPU 和 GPU 之间的工作
+ * 
+ * Semaphore: GPU 之间的同步（例如：渲染完成 → 可以呈现）
+ * Fence: CPU-GPU 同步（例如：等待 GPU 完成，CPU 才能继续）
+ */
+
+struct SyncObjects {
+    std::vector<VkSemaphore> imageAvailableSemaphores;  // swapchain image 可用
+    std::vector<VkSemaphore> renderFinishedSemaphores;  // 渲染完成
+    std::vector<VkFence> inFlightFences;                // 等待 GPU 完成
+};
+
+SyncObjects createSyncObjects(VkDevice device, uint32_t maxFramesInFlight) {
+    SyncObjects sync;
+    
+    sync.imageAvailableSemaphores.resize(maxFramesInFlight);
+    sync.renderFinishedSemaphores.resize(maxFramesInFlight);
+    sync.inFlightFences.resize(maxFramesInFlight);
+    
+    VkSemaphoreCreateInfo semaphoreInfo{};
+    semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    
+    VkFenceCreateInfo fenceInfo{};
+    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;  // 初始状态为已信号（第一次不会阻塞）
+    
+    for (uint32_t i = 0; i < maxFramesInFlight; i++) {
+        VkResult result1 = vkCreateSemaphore(device, &semaphoreInfo, nullptr, 
+                                            &sync.imageAvailableSemaphores[i]);
+        VkResult result2 = vkCreateSemaphore(device, &semaphoreInfo, nullptr, 
+                                            &sync.renderFinishedSemaphores[i]);
+        VkResult result3 = vkCreateFence(device, &fenceInfo, nullptr, &sync.inFlightFences[i]);
+        
+        if (result1 != VK_SUCCESS || result2 != VK_SUCCESS || result3 != VK_SUCCESS) {
+            fail("Failed to create synchronization objects");
+        }
+    }
+    
+    std::printf("[步骤16] ✓ 创建同步对象\n");
+    std::printf("        每帧: 2 个 Semaphore + 1 个 Fence\n");
+    std::printf("        最大并发帧数: %u\n", maxFramesInFlight);
+    
+    return sync;
+}
+
+// ============================================================================
 // 主函数
 // ============================================================================
 
@@ -982,7 +1098,25 @@ int main() {
     std::vector<VkFramebuffer> framebuffers = createFramebuffers(
         dq.device, renderPass, imageViews, swapchainInfo.extent);
 
-    std::printf("\n=== 步骤 13 完成！关闭窗口退出 ===\n");
+    // ===== 第四阶段：命令与同步 =====
+    std::printf("\n--- 第四阶段：命令与同步 ---\n");
+
+    // 获取图形队列族索引（用于创建 Command Pool）
+    QueueFamilyIndices indices = findQueueFamilies(physicalDevice, surface);
+    uint32_t graphicsQueueFamily = static_cast<uint32_t>(indices.graphicsFamily);
+
+    // 步骤 14: 创建 Command Pool
+    VkCommandPool commandPool = createCommandPool(dq.device, graphicsQueueFamily);
+
+    // 步骤 15: 分配 Command Buffers
+    const uint32_t maxFramesInFlight = 2;  // 双缓冲（虽然 swapchain 有 3 个，但只并发 2 帧）
+    std::vector<VkCommandBuffer> commandBuffers = allocateCommandBuffers(
+        dq.device, commandPool, maxFramesInFlight);
+
+    // 步骤 16: 创建同步对象
+    SyncObjects syncObjects = createSyncObjects(dq.device, maxFramesInFlight);
+
+    std::printf("\n=== 步骤 16 完成！关闭窗口退出 ===\n");
 
     // 显示窗口，等待关闭
     while (!glfwWindowShouldClose(window)) {
@@ -990,6 +1124,15 @@ int main() {
     }
 
     // 清理资源（逆序销毁）
+    // 同步对象
+    for (uint32_t i = 0; i < maxFramesInFlight; i++) {
+        vkDestroySemaphore(dq.device, syncObjects.renderFinishedSemaphores[i], nullptr);
+        vkDestroySemaphore(dq.device, syncObjects.imageAvailableSemaphores[i], nullptr);
+        vkDestroyFence(dq.device, syncObjects.inFlightFences[i], nullptr);
+    }
+    // Command Pool（销毁时会自动销毁所有 Command Buffers）
+    vkDestroyCommandPool(dq.device, commandPool, nullptr);
+    // Framebuffers
     for (auto framebuffer : framebuffers) {
         vkDestroyFramebuffer(dq.device, framebuffer, nullptr);
     }

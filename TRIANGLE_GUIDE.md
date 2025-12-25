@@ -284,16 +284,40 @@ for (size_t i = 0; i < imageViews.size(); i++) {
 
 ---
 
-## 第四阶段：命令与同步
+## 第四阶段：命令与同步 ✅
 
-### 步骤 14：创建 Command Pool
-⏳ 待实现
+### 步骤 14：创建 Command Pool ✅
+Command Pool 是 Command Buffer 的分配器。
 
-### 步骤 15：分配 Command Buffers
-⏳ 待实现
+```cpp
+VkCommandPoolCreateInfo poolInfo{};
+poolInfo.queueFamilyIndex = graphicsQueueFamily;  // 从图形队列族分配
+poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+vkCreateCommandPool(device, &poolInfo, nullptr, &commandPool);
+```
 
-### 步骤 16：创建同步对象
-⏳ 待实现
+### 步骤 15：分配 Command Buffers ✅
+为每个并发帧分配一个 Command Buffer。
+
+```cpp
+VkCommandBufferAllocateInfo allocInfo{};
+allocInfo.commandPool = commandPool;
+allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+allocInfo.commandBufferCount = maxFramesInFlight;
+vkAllocateCommandBuffers(device, &allocInfo, commandBuffers.data());
+```
+
+### 步骤 16：创建同步对象 ✅
+Semaphore（GPU 间同步）和 Fence（CPU-GPU 同步）。
+
+```cpp
+// 每帧需要：
+// - imageAvailableSemaphore: swapchain image 可用
+// - renderFinishedSemaphore: 渲染完成
+// - inFlightFence: 等待 GPU 完成
+vkCreateSemaphore(device, &semaphoreInfo, nullptr, &semaphore);
+vkCreateFence(device, &fenceInfo, nullptr, &fence);
+```
 
 ---
 
@@ -319,6 +343,8 @@ for (size_t i = 0; i < imageViews.size(); i++) {
 - [x] 步骤 11：创建 Pipeline Layout
 - [x] 步骤 12：创建 Graphics Pipeline
 - [x] 步骤 13：创建 Framebuffers
-- [ ] 步骤 14-16：命令与同步
+- [x] 步骤 14：创建 Command Pool
+- [x] 步骤 15：分配 Command Buffers
+- [x] 步骤 16：创建同步对象
 - [ ] 步骤 17：渲染循环
 
