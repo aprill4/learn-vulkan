@@ -1220,6 +1220,235 @@ for (uint32_t i = 0; i < maxFramesInFlight; i++) {
 
 ---
 
+## Q30: 渲染和显示时 API 对信号量的影响，以及 2 个 in-flight frame 的时序
+
+### 信号量的生命周期
+
+#### 1. imageAvailableSemaphore（图像可用信号量）
+
+| API 调用 | 操作 | 说明 |
+|----------|------|------|
+| `vkAcquireNextImageKHR(..., imageAvailableSemaphore, ...)` | **发出信号** | 当 swapchain image 可用时，驱动自动发出信号 |
+| `vkQueueSubmit(..., waitSemaphores = {imageAvailableSemaphore}, ...)` | **等待信号** | 图形队列等待这个信号才开始执行命令 |
+
+**作用：** 确保在开始渲染前，swapchain image 已经准备好。
+
+#### 2. renderFinishedSemaphore（渲染完成信号量）
+
+| API 调用 | 操作 | 说明 |
+|----------|------|------|
+| `vkQueueSubmit(..., signalSemaphores = {renderFinishedSemaphore}, ...)` | **发出信号** | 图形队列完成渲染后，驱动自动发出信号 |
+| `vkQueuePresentKHR(..., waitSemaphores = {renderFinishedSemaphore}, ...)` | **等待信号** | 呈现队列等待这个信号才开始显示 |
+
+**作用：** 确保在显示前，渲染已经完成。
+
+#### 3. inFlightFence（飞行中围栏）
+
+| API 调用 | 操作 | 说明 |
+|----------|------|------|
+| `vkQueueSubmit(..., fence = inFlightFence, ...)` | **设置围栏** | 提交命令时设置围栏，GPU 完成时自动发出信号 |
+| `vkWaitForFences(..., inFlightFence, ...)` | **等待围栏** | CPU 等待 GPU 完成这帧 |
+| `vkResetFences(..., inFlightFence, ...)` | **重置围栏** | 准备用于下一帧 |
+
+**作用：** CPU 等待 GPU 完成，防止覆盖还在处理的帧。
+
+---
+
+### 2 个 In-Flight Frame 的完整时序
+
+```
+时间轴 →
+        T0      T1      T2      T3      T4      T5      T6      T7
+        │       │       │       │       │       │       │       │
+帧 0:   ┌───────────────────────────────────────┐
+        │ 获取  │ 渲染  │ 渲染中 │ 完成  │ 显示  │
+        └───────────────────────────────────────┘
+        │       │       │       │       │       │
+帧 1:           ┌───────────────────────────────────────┐
+                │ 获取  │ 渲染  │ 渲染中 │ 完成  │ 显示  │
+                └───────────────────────────────────────┘
+        │       │       │       │       │       │
+帧 2:                   ┌───────────────────────────────────────┐
+                        │ 等待  │ 获取  │ 渲染  │ 渲染中 │ 完成  │
+                        └───────────────────────────────────────┘
+```
+
+### 详细时序（帧 0 和帧 1 并发）
+
+#### 时刻 T0：帧 0 开始
+
+```cpp
+// CPU: 帧 0
+currentFrame = 0;
+
+// 1. 等待帧 0 的 Fence（第一次是初始状态 SIGNALED，不会阻塞）
+vkWaitForFences(device, 1, &inFlightFences[0], VK_TRUE, UINT64_MAX);
+// inFlightFences[0] 状态: SIGNALED → 立即通过
+
+// 2. 获取 swapchain image
+vkAcquireNextImageKHR(device, swapchain, ..., 
+                       imageAvailableSemaphores[0], ..., &imageIndex);
+// imageAvailableSemaphores[0] 状态: UNSIGNALED → SIGNALED（驱动自动设置）
+
+// 3. 重置 Fence
+vkResetFences(device, 1, &inFlightFences[0]);
+// inFlightFences[0] 状态: SIGNALED → UNSIGNALED
+
+// 4. 提交渲染命令
+vkQueueSubmit(graphicsQueue, {
+    .waitSemaphores = {imageAvailableSemaphores[0]},  // 等待 image 可用
+    .commandBuffers = {commandBuffers[0]},
+    .signalSemaphores = {renderFinishedSemaphores[0]}, // 渲染完成后发出信号
+    .fence = inFlightFences[0]  // GPU 完成时发出信号
+});
+// imageAvailableSemaphores[0] 状态: SIGNALED → UNSIGNALED（被消费）
+// renderFinishedSemaphores[0] 状态: UNSIGNALED → 等待 GPU 完成
+// inFlightFences[0] 状态: UNSIGNALED → 等待 GPU 完成
+
+// GPU: 开始执行帧 0 的命令（异步）
+```
+
+#### 时刻 T1：帧 1 开始（帧 0 还在渲染）
+
+```cpp
+// CPU: 帧 1
+currentFrame = 1;
+
+// 1. 等待帧 1 的 Fence（第一次是初始状态 SIGNALED，不会阻塞）
+vkWaitForFences(device, 1, &inFlightFences[1], VK_TRUE, UINT64_MAX);
+// inFlightFences[1] 状态: SIGNALED → 立即通过
+
+// 2. 获取 swapchain image（不同的 image）
+vkAcquireNextImageKHR(device, swapchain, ..., 
+                       imageAvailableSemaphores[1], ..., &imageIndex);
+// imageAvailableSemaphores[1] 状态: UNSIGNALED → SIGNALED
+
+// 3. 重置 Fence
+vkResetFences(device, 1, &inFlightFences[1]);
+// inFlightFences[1] 状态: SIGNALED → UNSIGNALED
+
+// 4. 提交渲染命令
+vkQueueSubmit(graphicsQueue, {
+    .waitSemaphores = {imageAvailableSemaphores[1]},
+    .commandBuffers = {commandBuffers[1]},
+    .signalSemaphores = {renderFinishedSemaphores[1]},
+    .fence = inFlightFences[1]
+});
+// 现在 GPU 上同时有 2 个命令缓冲在执行（帧 0 和帧 1）
+```
+
+#### 时刻 T2：帧 0 渲染完成
+
+```cpp
+// GPU: 帧 0 的渲染完成
+
+// 驱动自动发出信号：
+// renderFinishedSemaphores[0] 状态: UNSIGNALED → SIGNALED
+// inFlightFences[0] 状态: UNSIGNALED → SIGNALED
+
+// CPU: 帧 0 呈现
+vkQueuePresentKHR(presentQueue, {
+    .waitSemaphores = {renderFinishedSemaphores[0]},  // 等待渲染完成
+    .swapchains = {swapchain},
+    .imageIndices = {imageIndex0}
+});
+// renderFinishedSemaphores[0] 状态: SIGNALED → UNSIGNALED（被消费）
+// 屏幕显示帧 0
+```
+
+#### 时刻 T3：帧 2 开始（帧 1 还在渲染）
+
+```cpp
+// CPU: 帧 2
+currentFrame = 0;  // 循环使用（0, 1, 0, 1, ...）
+
+// 1. 等待帧 0 的 Fence（这次会阻塞，直到 GPU 完成）
+vkWaitForFences(device, 1, &inFlightFences[0], VK_TRUE, UINT64_MAX);
+// 等待中...（帧 0 已经在 T2 完成，所以立即通过）
+// inFlightFences[0] 状态: SIGNALED → 通过
+
+// 2. 获取 swapchain image（可以复用 imageIndex0，因为帧 0 已经显示完）
+vkAcquireNextImageKHR(device, swapchain, ..., 
+                       imageAvailableSemaphores[0], ..., &imageIndex);
+// imageAvailableSemaphores[0] 状态: UNSIGNALED → SIGNALED
+
+// 3. 重置 Fence
+vkResetFences(device, 1, &inFlightFences[0]);
+// inFlightFences[0] 状态: SIGNALED → UNSIGNALED
+
+// 4. 提交渲染命令
+vkQueueSubmit(graphicsQueue, {
+    .waitSemaphores = {imageAvailableSemaphores[0]},
+    .commandBuffers = {commandBuffers[0]},  // 复用命令缓冲
+    .signalSemaphores = {renderFinishedSemaphores[0]},
+    .fence = inFlightFences[0]
+});
+// 现在 GPU 上：帧 1 还在渲染，帧 2（复用帧 0 的资源）开始渲染
+```
+
+#### 时刻 T4：帧 1 渲染完成
+
+```cpp
+// GPU: 帧 1 的渲染完成
+
+// 驱动自动发出信号：
+// renderFinishedSemaphores[1] 状态: UNSIGNALED → SIGNALED
+// inFlightFences[1] 状态: UNSIGNALED → SIGNALED
+
+// CPU: 帧 1 呈现
+vkQueuePresentKHR(presentQueue, {
+    .waitSemaphores = {renderFinishedSemaphores[1]},
+    .swapchains = {swapchain},
+    .imageIndices = {imageIndex1}
+});
+// 屏幕显示帧 1
+```
+
+---
+
+### 关键点总结
+
+#### 信号量的状态转换
+
+```
+imageAvailableSemaphore:
+  UNSIGNALED → vkAcquireNextImageKHR → SIGNALED
+  SIGNALED → vkQueueSubmit (wait) → UNSIGNALED
+
+renderFinishedSemaphore:
+  UNSIGNALED → GPU 完成渲染 → SIGNALED
+  SIGNALED → vkQueuePresentKHR (wait) → UNSIGNALED
+
+inFlightFence:
+  SIGNALED → vkResetFences → UNSIGNALED
+  UNSIGNALED → GPU 完成 → SIGNALED
+  SIGNALED → vkWaitForFences → 通过
+```
+
+#### 并发控制
+
+```
+maxFramesInFlight = 2 意味着：
+
+时刻 T1: 帧 0 和帧 1 同时在 GPU 上处理
+时刻 T3: 帧 1 和帧 2 同时在 GPU 上处理
+时刻 T5: 帧 2 和帧 3 同时在 GPU 上处理
+
+Fence 确保：帧 2 必须等帧 0 完成才能复用资源
+```
+
+#### 为什么需要 2 个 Semaphore？
+
+```
+imageAvailableSemaphore: 确保渲染开始时 image 已准备好
+renderFinishedSemaphore: 确保显示时渲染已完成
+
+如果没有 renderFinishedSemaphore：
+  可能显示还没渲染完的图像（撕裂/闪烁）
+```
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
