@@ -994,6 +994,55 @@ GPU 自动根据像素位置计算插值，无需手动处理。
 
 ---
 
+## Q26: colorBlending.logicOpEnable 中的 Logic Op 是什么？
+
+### 答案：按位逻辑操作，不是传统的 Alpha 混合
+
+**Logic Op** 是在片段着色器输出和帧缓冲现有颜色之间执行按位逻辑运算。
+
+### 传统混合 vs Logic Op
+
+```
+传统混合（blendEnable = true）:
+  新颜色 = srcColor * srcFactor + dstColor * dstFactor
+  例如: 0.5 * 红色 + 0.5 * 蓝色 = 紫色
+
+Logic Op（logicOpEnable = true）:
+  新颜色 = srcColor OP dstColor  (按位操作)
+  例如: 红色 XOR 蓝色 = 黄色
+```
+
+### 常见的 Logic Op
+
+| 操作 | 说明 | 示例 |
+|------|------|------|
+| `CLEAR` | 清空为 0 | `0 AND 任何 = 0` |
+| `AND` | 按位与 | `红色 AND 蓝色 = 黑色` |
+| `OR` | 按位或 | `红色 OR 蓝色 = 品红` |
+| `XOR` | 按位异或 | `红色 XOR 蓝色 = 黄色` |
+| `COPY` | 直接复制 | `新颜色 = srcColor` |
+| `INVERT` | 反转 | `NOT 白色 = 黑色` |
+
+### 什么时候用？
+
+| 场景 | 使用方式 |
+|------|----------|
+| 正常渲染 | `blendEnable = false`（直接覆盖）或 `blendEnable = true`（alpha 混合） |
+| 特殊效果 | `logicOpEnable = true`（XOR 等） |
+| 调试/可视化 | `logicOpEnable = true`（AND/OR 等） |
+
+### 我们的代码
+
+```cpp
+colorBlendAttachment.blendEnable = VK_FALSE;  // 不用传统混合
+colorBlending.logicOpEnable = VK_FALSE;       // 也不用 Logic Op
+// 结果：直接覆盖，新颜色完全替换旧颜色
+```
+
+**Logic Op 很少用，大多数情况下用传统混合或直接覆盖。**
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
