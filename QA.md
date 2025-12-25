@@ -906,6 +906,54 @@ descriptorInfo.imageView = imageViewB;
 
 ---
 
+## Q24: 顶点着色器的基本结构？
+
+### 最简单的顶点着色器
+
+```glsl
+#version 450
+
+layout(location = 0) out vec3 fragColor;  // 输出给片段着色器
+
+void main() {
+    gl_Position = vec4(...);  // 必须设置：裁剪空间位置
+    fragColor = vec3(...);    // 可选：传递数据给片段着色器
+}
+```
+
+### 关键内置变量
+
+| 变量 | 类型 | 说明 |
+|------|------|------|
+| `gl_VertexIndex` | int (输入) | 当前顶点的索引 |
+| `gl_Position` | vec4 (输出) | 裁剪空间位置，必须设置 |
+
+### NDC 坐标系
+
+```
+        (-1,-1)         (1,-1)
+           ┌───────────────┐
+           │       ↑       │
+           │       │y      │
+           │   ────┼────→x │
+           │       │       │
+           │       │       │
+           └───────────────┘
+        (-1, 1)         (1, 1)
+
+x: -1 (左) 到 1 (右)
+y: -1 (上) 到 1 (下)  ← 注意：y 向下为正！
+z:  0 (近) 到 1 (远)
+```
+
+### 编译命令
+
+```bash
+glslangValidator -V shader.vert -o shader.vert.spv
+```
+
+---
+
 ## 环境问题
 
 ### Q: GLFW 报 "Vulkan not supported" 怎么办？
